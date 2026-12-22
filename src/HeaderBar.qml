@@ -8,6 +8,7 @@ Item {
     id: root
     implicitHeight: column.implicitHeight + 16
     readonly property bool popupOpen: songPopup.opened || deviceBox.popup.opened || difficultyBox.popup.opened
+            || outputBox.popup.opened
     signal humRequested()
 
     function openSongSearch() {
@@ -137,14 +138,17 @@ Item {
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: 10
+            spacing: 6
 
             Button {
                 id: songButton
                 objectName: "songButton"
                 visible: backend.view === 0
                 Layout.fillWidth: true
+                Layout.minimumWidth: 148
+                Layout.preferredWidth: 280
                 Layout.maximumWidth: 420
+                Layout.horizontalStretchFactor: 3
                 font.pixelSize: 13
                 Material.roundedScale: theme.radius
                 focusPolicy: Qt.NoFocus
@@ -180,12 +184,36 @@ Item {
                 enabled: backend.availableDevices.length > 0
                 currentIndex: backend.availableDevices.length > 0 ? Math.max(0, backend.deviceIndex) : 0
                 Layout.fillWidth: true
-                Layout.maximumWidth: 280
+                Layout.minimumWidth: 72
+                Layout.preferredWidth: 140
+                Layout.maximumWidth: 200
+                Layout.horizontalStretchFactor: 1
                 Material.roundedScale: theme.radius
                 focusPolicy: Qt.NoFocus
                 onActivated: function (index) {
                     if (backend.availableDevices.length > 0)
                         backend.deviceIndex = index
+                }
+            }
+
+            Label {
+                text: qsTr("Output")
+                font.pixelSize: 13
+            }
+            ComboBox {
+                id: outputBox
+                objectName: "outputBox"
+                model: [qsTr("Auto"), qsTr("PC Speakers"), qsTr("MIDI Keyboard"), qsTr("Both")]
+                currentIndex: backend.outputMode
+                Layout.minimumWidth: 148
+                Layout.preferredWidth: implicitWidth
+                Layout.maximumWidth: 188
+                font.pixelSize: 13
+                Material.roundedScale: theme.radius
+                focusPolicy: Qt.NoFocus
+                onActivated: function (index) {
+                    if (backend.outputMode !== index)
+                        backend.outputMode = index
                 }
             }
 
@@ -215,7 +243,9 @@ Item {
                 visible: backend.view === 0
                 model: [qsTr("Beginner"), qsTr("Intermediate"), qsTr("Normal"), qsTr("Expert")]
                 currentIndex: backend.difficulty
-                Layout.preferredWidth: 156
+                Layout.minimumWidth: 128
+                Layout.preferredWidth: 140
+                Layout.maximumWidth: 148
                 Material.roundedScale: theme.radius
                 focusPolicy: Qt.NoFocus
                 onActivated: function (index) {
@@ -235,8 +265,10 @@ Item {
                 to: 1.5
                 value: backend.tempoScale
                 Layout.fillWidth: true
-                Layout.minimumWidth: 90
-                Layout.maximumWidth: 220
+                Layout.minimumWidth: 48
+                Layout.preferredWidth: 110
+                Layout.maximumWidth: 160
+                Layout.horizontalStretchFactor: 1
                 focusPolicy: Qt.NoFocus
                 onMoved: backend.tempoScale = value
             }

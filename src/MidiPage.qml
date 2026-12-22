@@ -61,6 +61,13 @@ Item {
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
         }
+        Label {
+            objectName: "outputTarget"
+            text: outputRoute()
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
+            font.pixelSize: 14
+        }
         Rectangle {
             objectName: "pedalUnit"
             Layout.fillWidth: true
@@ -231,5 +238,18 @@ Item {
 
     function pageText(n) {
         return translator.language.length >= 0 ? Number(n).toLocaleString(Qt.locale(), "f", 0) : ""
+    }
+
+    function outputRoute() {
+        const modes = [qsTr("Auto"), qsTr("PC Speakers"), qsTr("MIDI Keyboard"), qsTr("Both")]
+        const index = Math.max(0, Math.min(modes.length - 1, backend.outputMode))
+        let target = qsTr("No keyboard")
+        if (backend.pcAudioActive && backend.midiOutputActive)
+            target = qsTr("PC Speakers") + " + " + backend.deviceName
+        else if (backend.midiOutputActive)
+            target = backend.deviceName.length > 0 ? backend.deviceName : qsTr("MIDI Keyboard")
+        else if (backend.pcAudioActive)
+            target = qsTr("PC Speakers")
+        return qsTr("%1 → %2").arg(modes[index]).arg(target)
     }
 }

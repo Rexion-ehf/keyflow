@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Multimedia Test)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
 
@@ -21,6 +21,7 @@ add_library(keyflow_core STATIC ${keyflow_sources})
 target_include_directories(keyflow_core PUBLIC src)
 target_link_libraries(keyflow_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus
+  Qt6::Multimedia
   PkgConfig::ALSA)
 target_compile_options(keyflow_core PUBLIC -Wall -Wextra)
 

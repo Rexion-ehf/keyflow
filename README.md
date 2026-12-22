@@ -14,6 +14,8 @@ Import Audio transcribes MP3, WAV, FLAC, OGG, M4A, or Opus through `audio2midi` 
 
 Demo Listen plays the song for you, including through a connected keyboard, and lets you jam along without Wait Mode or scoring.
 
+The Output control plays through the PC speakers, the MIDI keyboard, both, or Auto, which follows whether a keyboard is plugged in. Press `O` to cycle.
+
 ## Shortcuts
 
 | Key | Action |
@@ -27,10 +29,11 @@ Demo Listen plays the song for you, including through a connected keyboard, and 
 | N | Next drill |
 | T | Send a test chord |
 | C | Toggle PC piano keys |
+| O | Cycle audio output |
 | H | Hum or sing to MIDI |
 | ? | Show or hide the shortcuts |
 | Q | Quit |
 | A S D F G H J K L ; | White keys from C4, when PC keys are on |
 | W E T Y U O P | Black keys, when PC keys are on |
 
-While PC keys are on, W, D, T, and H are piano keys. Wait Mode, Demo, the test chord, and Hum / Sing stay on the buttons. Press `?` in the app for the same list.
+While PC keys are on, W, D, T, H, and O are piano keys. Wait Mode, Demo, the test chord, Hum / Sing, and audio output stay on the buttons. Press `?` in the app for the same list.

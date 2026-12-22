@@ -29,7 +29,7 @@ ApplicationWindow {
         value: backend.computerKeys && !win.chromeOpen
     }
 
-    // Window context, so a popup can take the keys. W and T are piano keys
+    // Window context, so a popup can take the keys. W, T, and O are piano keys
     // while PC keys are on, and those shortcuts step aside.
     Shortcut {
         sequence: "?"
@@ -109,6 +109,12 @@ ApplicationWindow {
         onActivated: backend.computerKeys = !backend.computerKeys
     }
     Shortcut {
+        sequence: "O"
+        context: Qt.WindowShortcut
+        enabled: !win.chromeOpen && !backend.computerKeys
+        onActivated: backend.cycleOutputMode()
+    }
+    Shortcut {
         sequence: "H"
         context: Qt.WindowShortcut
         enabled: !win.chromeOpen && !backend.computerKeys
@@ -183,6 +189,7 @@ ApplicationWindow {
                     { keys: "N", action: qsTr("Next drill") },
                     { keys: "T", action: qsTr("Send a test chord") },
                     { keys: "C", action: qsTr("Toggle PC piano keys") },
+                    { keys: "O", action: qsTr("Cycle audio output") },
                     { keys: "H", action: qsTr("Hum or sing to MIDI") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") },
@@ -209,7 +216,7 @@ ApplicationWindow {
             }
 
             Label {
-                text: qsTr("While PC keys are on, W, D, T, and H are piano keys. Wait Mode, Demo, the test chord, and Hum / Sing stay on the buttons.")
+                text: qsTr("While PC keys are on, W, D, T, H, and O are piano keys. Wait Mode, Demo, the test chord, Hum / Sing, and audio output stay on the buttons.")
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
                 color: theme.colors.muted

@@ -7,10 +7,12 @@
 #include <QObject>
 #include <QProcess>
 #include <QTimer>
+#include <QUrl>
 #include <QVariantList>
 #include <QVector>
 #include <memory>
 
+#include "audiosynth.h"
 #include "filepicker.h"
 #include "midiengine.h"
 #include "midifile.h"
@@ -74,6 +76,9 @@ class Backend : public QObject {
     Q_PROPERTY(int drillSolvedCount READ drillSolvedCount NOTIFY drillChanged)
     Q_PROPERTY(double drillAvgMs READ drillAvgMs NOTIFY drillChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY midiChanged)
+    Q_PROPERTY(int outputMode READ outputMode WRITE setOutputMode NOTIFY outputModeChanged)
+    Q_PROPERTY(bool pcAudioActive READ pcAudioActive NOTIFY outputModeChanged)
+    Q_PROPERTY(bool midiOutputActive READ midiOutputActive NOTIFY outputModeChanged)
     Q_PROPERTY(QString deviceName READ deviceName NOTIFY midiChanged)
     Q_PROPERTY(QStringList availableDevices READ availableDevices NOTIFY midiChanged)
     Q_PROPERTY(int deviceIndex READ deviceIndex WRITE setDeviceIndex NOTIFY midiChanged)
@@ -92,8 +97,11 @@ class Backend : public QObject {
     Q_PROPERTY(QStringList detectedScale READ detectedScale NOTIFY harmonyChanged)
     Q_PROPERTY(QVariantList recommendedChords READ recommendedChords NOTIFY harmonyChanged)
     Q_PROPERTY(bool hasHarmonyInfo READ hasHarmonyInfo NOTIFY harmonyChanged)
+    Q_PROPERTY(QUrl musicFontUrl READ musicFontUrl CONSTANT)
 
 public:
+    enum class OutputMode { Auto = 0, PcSpeakers = 1, MidiKeyboard = 2, Both = 3 };
+
     explicit Backend(FilePicker *picker = nullptr, QObject *parent = nullptr);
     ~Backend() override;
 
@@ -163,6 +171,11 @@ public:
     int drillSolvedCount() const { return m_solvedCount; }
     double drillAvgMs() const;
     bool connected() const { return m_midi.connected(); }
+    int outputMode() const { return int(m_outputMode); }
+    void setOutputMode(int mode);
+    bool pcAudioActive() const { return pcAudioFor(m_midi.connected()); }
+    bool midiOutputActive() const { return midiAudioFor(m_midi.connected()); }
+    QUrl musicFontUrl() const;
     QString deviceName() const { return m_midi.deviceName(); }
     QStringList availableDevices() const { return m_midi.availableDevices(); }
     int deviceIndex() const { return m_midi.deviceIndex(); }
@@ -198,6 +211,7 @@ public:
     Q_INVOKABLE void clearHarmonyInfo();
     Q_INVOKABLE bool loadMidiFile(const QString &path);
     Q_INVOKABLE void sendTestChord();
+    Q_INVOKABLE void cycleOutputMode();
     Q_INVOKABLE void simulateNoteOn(int midi);
     Q_INVOKABLE void simulateNoteOff(int midi);
     Q_INVOKABLE void simulatePedal(int cc, int value);
@@ -209,6 +223,7 @@ public:
     void loadSong(const MidiSong &song);
     void advanceBy(double musicalMs);
     void clockTick(double realMs);
+    int synthVoiceCount() const { return m_synth.activeVoiceCount(); }
 
     bool eventFilter(QObject *watched, QEvent *event) override;
 
@@ -233,6 +248,7 @@ signals:
     void keyboardRangeChanged();
     void drillChanged();
     void midiChanged();
+    void outputModeChanged();
     void statusChanged();
     void logChanged();
     void computerKeysChanged();
@@ -285,6 +301,13 @@ private:
     void logEvent(const QString &sourceKey, const QString &sourceName, const QString &kind, int midi, int velocity,
                   const QString &label = {});
     void applyPedal(int cc, int value, const QString &sourceKey, const QString &sourceName);
+    bool pcAudioFor(bool connected) const;
+    bool midiAudioFor(bool connected) const;
+    void finishOutputChange(bool wasPc, bool wasMidi);
+    void syncSynthPedals();
+    void releaseMidiOutput();
+    void sendOutputNoteOn(int midi, int velocity);
+    void sendOutputNoteOff(int midi);
     QString titleFor(const Entry &entry) const;
     QString describe(MidiError error) const;
     QString resolveAudio2Midi() const;
@@ -307,6 +330,11 @@ private:
 
     FilePicker *m_picker;
     MidiEngine m_midi;
+    AudioSynth m_synth;
+    OutputMode m_outputMode = OutputMode::Auto;
+    int m_chordGeneration = 0;
+    bool m_midiWasConnected = false;
+    QVector<int> m_midiSent;
     QTimer m_timer;
     QTimer m_flashTimer;
     QElapsedTimer m_clock;

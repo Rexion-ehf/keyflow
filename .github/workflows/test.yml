@@ -31,7 +31,7 @@ jobs:
             deps=("${depends[@]}" "${makedepends[@]}" "${checkdepends[@]}")
             pacman -S --noconfirm --needed base-devel cmake dbus "${deps[@]%%[<>=]*}"
           else
-            pacman -S --noconfirm --needed base-devel cmake dbus pkgconf alsa-lib qt6-base qt6-declarative qt6-svg qt6-wayland ttf-dejavu
+            pacman -S --noconfirm --needed base-devel cmake dbus pkgconf alsa-lib qt6-base qt6-declarative qt6-svg qt6-wayland qt6-multimedia ttf-dejavu
           fi
 
       - name: Set up a user and a locale like a desktop's

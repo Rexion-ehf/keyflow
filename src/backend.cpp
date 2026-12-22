@@ -140,14 +140,25 @@ Backend::Backend(FilePicker *picker, QObject *parent)
 
     connect(&m_midi, &MidiEngine::noteOnReceived, this, [this](int note, int velocity) {
         ingest(note, velocity, true, QStringLiteral("device"), m_midi.deviceName());
+        if (m_outputMode == OutputMode::PcSpeakers || m_outputMode == OutputMode::Both)
+            m_synth.noteOn(note, velocity);
     });
     connect(&m_midi, &MidiEngine::noteOffReceived, this, [this](int note) {
         ingest(note, 0, false, QStringLiteral("device"), m_midi.deviceName());
+        if (m_outputMode == OutputMode::PcSpeakers || m_outputMode == OutputMode::Both)
+            m_synth.noteOff(note);
     });
     connect(&m_midi, &MidiEngine::pedalChanged, this, [this](int cc, int value) {
         applyPedal(cc, value, QStringLiteral("device"), m_midi.deviceName());
     });
-    connect(&m_midi, &MidiEngine::connectionChanged, this, &Backend::midiChanged);
+    m_midiWasConnected = m_midi.connected();
+    connect(&m_midi, &MidiEngine::connectionChanged, this, [this] {
+        const bool wasPc = pcAudioFor(m_midiWasConnected);
+        const bool wasMidi = midiAudioFor(m_midiWasConnected);
+        m_midiWasConnected = m_midi.connected();
+        emit midiChanged();
+        finishOutputChange(wasPc, wasMidi);
+    });
     connect(m_picker, &FilePicker::openSelected, this, [this](const QUrl &url) {
         m_portalError.clear();
         const QString path = url.toLocalFile();
@@ -179,6 +190,7 @@ Backend::Backend(FilePicker *picker, QObject *parent)
 
 Backend::~Backend() {
     silenceDemo();
+    m_synth.allNotesOff();
     m_audio2midi.disconnect();
     m_pwRecord.disconnect();
     m_pactl.disconnect();
@@ -693,6 +705,86 @@ QString Backend::actionMessage() const {
     return {};
 }
 
+QUrl Backend::musicFontUrl() const {
+    const QString path = QStringLiteral("/usr/share/fonts/noto/NotoMusic-Regular.ttf");
+    if (QFileInfo::exists(path))
+        return QUrl::fromLocalFile(path);
+    return {};
+}
+
+bool Backend::pcAudioFor(bool connected) const {
+    if (m_outputMode == OutputMode::PcSpeakers || m_outputMode == OutputMode::Both)
+        return true;
+    if (m_outputMode == OutputMode::Auto)
+        return !connected;
+    return false;
+}
+
+bool Backend::midiAudioFor(bool connected) const {
+    if (!connected || m_outputMode == OutputMode::PcSpeakers)
+        return false;
+    return m_outputMode == OutputMode::Auto || m_outputMode == OutputMode::MidiKeyboard
+        || m_outputMode == OutputMode::Both;
+}
+
+void Backend::finishOutputChange(bool wasPc, bool wasMidi) {
+    if (wasPc && !pcAudioActive())
+        m_synth.allNotesOff();
+    if (wasMidi && !midiOutputActive())
+        releaseMidiOutput();
+    if (pcAudioActive())
+        syncSynthPedals();
+    emit outputModeChanged();
+}
+
+void Backend::syncSynthPedals() {
+    m_synth.setSustain(m_sustainValue);
+    m_synth.setSoft(m_softValue >= 64);
+}
+
+void Backend::releaseMidiOutput() {
+    const QVector<int> notes = m_midiSent;
+    m_midiSent.clear();
+    for (int midi : notes)
+        m_midi.sendNoteOff(midi);
+}
+
+void Backend::sendOutputNoteOn(int midi, int velocity) {
+    if (midi < 0 || midi > 127)
+        return;
+    velocity = qBound(1, velocity, 127);
+    if (pcAudioActive())
+        m_synth.noteOn(midi, velocity);
+    if (!midiOutputActive())
+        return;
+    m_midi.sendNoteOn(midi, velocity);
+    if (!m_midiSent.contains(midi))
+        m_midiSent.append(midi);
+}
+
+void Backend::sendOutputNoteOff(int midi) {
+    if (midi < 0 || midi > 127)
+        return;
+    if (pcAudioActive())
+        m_synth.noteOff(midi);
+    if (m_midiSent.removeOne(midi))
+        m_midi.sendNoteOff(midi);
+}
+
+void Backend::setOutputMode(int mode) {
+    mode = qBound(0, mode, 3);
+    if (mode == int(m_outputMode))
+        return;
+    const bool wasPc = pcAudioActive();
+    const bool wasMidi = midiOutputActive();
+    m_outputMode = static_cast<OutputMode>(mode);
+    finishOutputChange(wasPc, wasMidi);
+}
+
+void Backend::cycleOutputMode() {
+    setOutputMode((int(m_outputMode) + 1) % 4);
+}
+
 void Backend::setComputerKeys(bool on) {
     if (m_computerKeys == on)
         return;
@@ -1043,22 +1135,38 @@ bool Backend::loadMidiFile(const QString &path) {
 }
 
 void Backend::sendTestChord() {
-    if (!m_midi.connected()) {
+    if (!pcAudioActive() && !midiOutputActive()) {
         m_action = Action::NoKeyboard;
         emit statusChanged();
         return;
     }
-    m_midi.sendTestChord();
+    const int notes[] = {60, 64, 67, 72};
+    const int generation = ++m_chordGeneration;
+    for (int i = 0; i < 4; ++i) {
+        const int note = notes[i];
+        QTimer::singleShot(i * 180, this, [this, note, generation] {
+            if (generation != m_chordGeneration)
+                return;
+            sendOutputNoteOn(note, 90);
+            QTimer::singleShot(150, this, [this, note, generation] {
+                if (generation != m_chordGeneration)
+                    return;
+                sendOutputNoteOff(note);
+            });
+        });
+    }
     m_action = Action::SentChord;
     emit statusChanged();
 }
 
 void Backend::simulateNoteOn(int midi) {
     ingest(midi, 96, true, QStringLiteral("computer"), {});
+    sendOutputNoteOn(midi, 96);
 }
 
 void Backend::simulateNoteOff(int midi) {
     ingest(midi, 0, false, QStringLiteral("computer"), {});
+    sendOutputNoteOff(midi);
 }
 
 void Backend::simulatePedal(int cc, int value) {
@@ -1116,7 +1224,7 @@ void Backend::nextDrill() {
 void Backend::hearDrill() {
     if (m_sequence.isEmpty())
         return;
-    m_action = m_midi.connected() ? Action::None : Action::NoKeyboard;
+    m_action = (pcAudioActive() || midiOutputActive()) ? Action::None : Action::NoKeyboard;
     emit statusChanged();
     const int generation = ++m_hearGeneration;
     m_preview.clear();
@@ -1126,12 +1234,12 @@ void Backend::hearDrill() {
         QTimer::singleShot(i * 170, this, [this, note, generation] {
             if (generation != m_hearGeneration)
                 return;
-            m_midi.sendNoteOn(note, 86);
+            sendOutputNoteOn(note, 86);
             if (!m_preview.contains(note))
                 m_preview.append(note);
             emit previewChanged();
             QTimer::singleShot(140, this, [this, note, generation] {
-                m_midi.sendNoteOff(note);
+                sendOutputNoteOff(note);
                 if (generation != m_hearGeneration)
                     return;
                 m_preview.removeAll(note);
@@ -1334,7 +1442,7 @@ void Backend::autoplayDemo() {
             continue;
         note.state = 1;
         flashed.append(note.midi);
-        m_midi.sendNoteOn(note.midi, 88);
+        sendOutputNoteOn(note.midi, 88);
         m_demoSounding.append(note.midi);
         const int midi = note.midi;
         const int generation = m_demoGeneration;
@@ -1342,7 +1450,7 @@ void Backend::autoplayDemo() {
         QTimer::singleShot(holdMs, this, [this, midi, generation] {
             if (generation != m_demoGeneration)
                 return;
-            m_midi.sendNoteOff(midi);
+            sendOutputNoteOff(midi);
             m_demoSounding.removeOne(midi);
         });
     }
@@ -1360,7 +1468,7 @@ void Backend::silenceDemo() {
     const QVector<int> sounding = m_demoSounding;
     m_demoSounding.clear();
     for (int midi : sounding)
-        m_midi.sendNoteOff(midi);
+        sendOutputNoteOff(midi);
 }
 
 void Backend::adopt(const MidiSong &song, int builtIn, const QString &group) {
@@ -1703,6 +1811,12 @@ void Backend::applyPedal(int cc, int value, const QString &sourceKey, const QStr
     emit pedalsChanged();
     if (cc == 64)
         emit sustainChanged();
+    if (!pcAudioActive())
+        return;
+    if (cc == 64)
+        m_synth.setSustain(m_sustainValue);
+    else if (cc == 67)
+        m_synth.setSoft(m_softValue >= 64);
 }
 
 QString Backend::describe(MidiError error) const {

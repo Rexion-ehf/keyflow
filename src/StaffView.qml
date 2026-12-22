@@ -14,8 +14,8 @@ Rectangle {
     LayoutMirroring.childrenInherit: true
 
     FontLoader {
-        id: music
-        source: "file:///usr/share/fonts/noto/NotoMusic-Regular.ttf"
+        id: musicFont
+        source: backend.musicFontUrl
     }
 
     Canvas {
@@ -36,7 +36,7 @@ Rectangle {
             function onChanged() { canvas.requestPaint() }
         }
         Connections {
-            target: music
+            target: musicFont
             function onStatusChanged() { canvas.requestPaint() }
         }
 
@@ -75,8 +75,8 @@ Rectangle {
             }
             function drawClef(kind, bottomY) {
                 ctx.fillStyle = Geom.rgba(theme.foreground, 1)
-                if (music.status === FontLoader.Ready) {
-                    ctx.font = Math.round(gap * 4.4) + "px '" + music.name + "'"
+                if (musicFont.status === FontLoader.Ready) {
+                    ctx.font = Math.round(gap * 4.4) + "px '" + musicFont.name + "'"
                     ctx.textBaseline = "alphabetic"
                     // The music font's clef sits on the staff's middle, not on the baseline.
                     if (kind === "treble")

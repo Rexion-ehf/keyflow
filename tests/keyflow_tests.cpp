@@ -1,5 +1,6 @@
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -10,10 +11,13 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <QUrl>
 #include <QWindow>
 
+#include "audiosynth.h"
 #include "backend.h"
 #include "filepicker.h"
 #include "midiengine.h"
@@ -611,6 +615,213 @@ private slots:
         QCOMPARE(backend.drillHint(), QString());
         backend.setDrillShowHints(true);
         QVERIFY(!backend.drillHint().isEmpty());
+    }
+
+    void outputModeRoutesBetweenSpeakersAndKeyboard() {
+        Backend backend;
+        QCOMPARE(backend.outputMode(), int(Backend::OutputMode::Auto));
+        const bool connected = backend.connected();
+        QCOMPARE(backend.pcAudioActive(), !connected);
+        QCOMPARE(backend.midiOutputActive(), connected);
+        QCOMPARE(backend.synthVoiceCount(), 0);
+
+        if (connected) {
+            backend.simulateNoteOn(60);
+            QCOMPARE(backend.synthVoiceCount(), 0);
+            backend.simulateNoteOff(60);
+        } else {
+            backend.simulateNoteOn(60);
+            QCOMPARE(backend.synthVoiceCount(), 1);
+            backend.simulateNoteOff(60);
+            QCOMPARE(backend.synthVoiceCount(), 0);
+        }
+
+        QSignalSpy modes(&backend, &Backend::outputModeChanged);
+        backend.setOutputMode(int(Backend::OutputMode::PcSpeakers));
+        QCOMPARE(backend.outputMode(), 1);
+        QVERIFY(backend.pcAudioActive());
+        QVERIFY(!backend.midiOutputActive());
+        QCOMPARE(modes.count(), 1);
+        backend.setOutputMode(int(Backend::OutputMode::PcSpeakers));
+        QCOMPARE(modes.count(), 1);
+
+        backend.simulateNoteOn(60);
+        backend.simulateNoteOn(64);
+        QCOMPARE(backend.synthVoiceCount(), 2);
+        backend.simulateNoteOn(60);
+        QCOMPARE(backend.synthVoiceCount(), 2);
+        backend.simulatePedal(64, 80);
+        backend.simulateNoteOff(60);
+        QCOMPARE(backend.synthVoiceCount(), 2);
+        backend.simulateNoteOff(64);
+        QCOMPARE(backend.synthVoiceCount(), 2);
+        backend.simulatePedal(67, 127);
+        QCOMPARE(backend.synthVoiceCount(), 2);
+        backend.simulatePedal(64, 0);
+        QCOMPARE(backend.synthVoiceCount(), 0);
+        backend.simulatePedal(67, 0);
+
+        backend.setOutputMode(int(Backend::OutputMode::MidiKeyboard));
+        QVERIFY(!backend.pcAudioActive());
+        QCOMPARE(backend.midiOutputActive(), connected);
+        backend.simulateNoteOn(67);
+        QCOMPARE(backend.synthVoiceCount(), 0);
+        backend.simulateNoteOff(67);
+        if (!connected) {
+            backend.sendTestChord();
+            QCOMPARE(backend.actionMessage(), QStringLiteral("No MIDI keyboard is connected."));
+            QCoreApplication::processEvents();
+            QCOMPARE(backend.synthVoiceCount(), 0);
+            backend.setView(1);
+            backend.hearDrill();
+            QCOMPARE(backend.actionMessage(), QStringLiteral("No MIDI keyboard is connected."));
+            backend.setView(0);
+        }
+
+        backend.setOutputMode(int(Backend::OutputMode::Both));
+        QVERIFY(backend.pcAudioActive());
+        QCOMPARE(backend.midiOutputActive(), connected);
+        backend.simulateNoteOn(69);
+        QCOMPARE(backend.synthVoiceCount(), 1);
+
+        backend.setOutputMode(int(Backend::OutputMode::PcSpeakers));
+        QCOMPARE(backend.synthVoiceCount(), 1);
+        backend.setOutputMode(int(Backend::OutputMode::Auto));
+        if (connected)
+            QCOMPARE(backend.synthVoiceCount(), 0);
+        else
+            QCOMPARE(backend.synthVoiceCount(), 1);
+        backend.simulateNoteOff(69);
+        QCOMPARE(backend.synthVoiceCount(), 0);
+
+        backend.setOutputMode(int(Backend::OutputMode::MidiKeyboard));
+        backend.simulatePedal(64, 127);
+        backend.setOutputMode(int(Backend::OutputMode::PcSpeakers));
+        backend.simulateNoteOn(62);
+        backend.simulateNoteOff(62);
+        QCOMPARE(backend.synthVoiceCount(), 1);
+        backend.simulatePedal(64, 0);
+        QCOMPARE(backend.synthVoiceCount(), 0);
+
+        backend.cycleOutputMode();
+        QCOMPARE(backend.outputMode(), int(Backend::OutputMode::MidiKeyboard));
+        backend.cycleOutputMode();
+        QCOMPARE(backend.outputMode(), int(Backend::OutputMode::Both));
+        backend.cycleOutputMode();
+        QCOMPARE(backend.outputMode(), int(Backend::OutputMode::Auto));
+        backend.cycleOutputMode();
+        QCOMPARE(backend.outputMode(), int(Backend::OutputMode::PcSpeakers));
+        backend.setOutputMode(9);
+        QCOMPARE(backend.outputMode(), int(Backend::OutputMode::Both));
+        backend.setOutputMode(-4);
+        QCOMPARE(backend.outputMode(), int(Backend::OutputMode::Auto));
+
+        backend.setOutputMode(int(Backend::OutputMode::PcSpeakers));
+        MidiSong song;
+        song.durationMs = 2000;
+        song.notes = {{60, 0, 500, true}, {64, 0, 500, true}};
+        backend.loadSong(song);
+        backend.setDemoMode(true);
+        backend.setPlaying(true);
+        QCOMPARE(backend.synthVoiceCount(), 2);
+        backend.setOutputMode(int(Backend::OutputMode::MidiKeyboard));
+        QCOMPARE(backend.synthVoiceCount(), 0);
+        backend.setPlaying(false);
+        backend.setDemoMode(false);
+
+        backend.setOutputMode(int(Backend::OutputMode::PcSpeakers));
+        backend.sendTestChord();
+        QCOMPARE(backend.actionMessage(), QStringLiteral("Sent a C major arpeggio."));
+        QCoreApplication::processEvents();
+        QVERIFY(backend.synthVoiceCount() >= 1);
+        backend.setView(1);
+        backend.hearDrill();
+        QCOMPARE(backend.actionMessage(), QString());
+        QCoreApplication::processEvents();
+        QVERIFY(backend.synthVoiceCount() >= 1);
+        backend.setOutputMode(int(Backend::OutputMode::Auto));
+    }
+
+    void audioSynthTracksVoicesLazily() {
+        const bool blocked = qEnvironmentVariable("QT_QPA_PLATFORM") == QStringLiteral("offscreen")
+            || qEnvironmentVariableIsSet("KEYFLOW_NO_AUDIO");
+        QVERIFY2(blocked, "the suite is offscreen, or KEYFLOW_NO_AUDIO is set");
+
+        AudioSynth synth;
+        QCOMPARE(synth.activeVoiceCount(), 0);
+        QVERIFY(!synth.started());
+        QVERIFY(!synth.sinkOpen());
+        synth.setSustain(127);
+        synth.setSoft(true);
+        synth.noteOff(60);
+        synth.allNotesOff();
+        QVERIFY(!synth.started());
+        synth.setSustain(0);
+        synth.setSoft(false);
+
+        synth.noteOn(60, 100);
+        synth.noteOn(64, 90);
+        synth.noteOn(67, 80);
+        QCOMPARE(synth.activeVoiceCount(), 3);
+        QVERIFY(synth.started());
+        QVERIFY(!synth.sinkOpen());
+        synth.noteOn(60, 110);
+        QCOMPARE(synth.activeVoiceCount(), 3);
+        synth.noteOn(-1, 100);
+        synth.noteOn(128, 100);
+        synth.noteOn(72, 0);
+        QCOMPARE(synth.activeVoiceCount(), 3);
+
+        synth.noteOff(64);
+        QCOMPARE(synth.activeVoiceCount(), 2);
+        synth.setSustain(80);
+        synth.noteOff(60);
+        QCOMPARE(synth.activeVoiceCount(), 2);
+        synth.noteOff(67);
+        QCOMPARE(synth.activeVoiceCount(), 2);
+        synth.setSustain(63);
+        QCOMPARE(synth.activeVoiceCount(), 0);
+
+        synth.setSustain(64);
+        synth.noteOn(72, 70);
+        synth.noteOff(72);
+        QCOMPARE(synth.activeVoiceCount(), 1);
+        synth.noteOn(72, 70);
+        QCOMPARE(synth.activeVoiceCount(), 1);
+        synth.setSustain(0);
+        QCOMPARE(synth.activeVoiceCount(), 1);
+        synth.noteOff(72);
+        QCOMPARE(synth.activeVoiceCount(), 0);
+
+        synth.setSoft(true);
+        synth.noteOn(48, 40);
+        QCOMPARE(synth.activeVoiceCount(), 1);
+        synth.setSoft(false);
+        synth.allNotesOff();
+        QCOMPARE(synth.activeVoiceCount(), 0);
+        synth.noteOff(48);
+        QCOMPARE(synth.activeVoiceCount(), 0);
+
+        for (int i = 0; i < 40; ++i)
+            synth.noteOn(20 + i, 100);
+        QCOMPARE(synth.activeVoiceCount(), 32);
+        synth.allNotesOff();
+        QCOMPARE(synth.activeVoiceCount(), 0);
+        synth.setSustain(200);
+        synth.noteOn(60, 100);
+        synth.noteOff(60);
+        QCOMPARE(synth.activeVoiceCount(), 1);
+        synth.setSustain(-10);
+        QCOMPARE(synth.activeVoiceCount(), 0);
+    }
+
+    void musicFontUrlFollowsTheInstalledFile() {
+        Backend backend;
+        const QString path = QStringLiteral("/usr/share/fonts/noto/NotoMusic-Regular.ttf");
+        if (QFileInfo::exists(path))
+            QCOMPARE(backend.musicFontUrl(), QUrl::fromLocalFile(path));
+        else
+            QVERIFY(backend.musicFontUrl().isEmpty());
     }
 
     void midiEngineOpensGently() {
@@ -1237,6 +1448,14 @@ private slots:
         QCOMPARE(backend.view(), 2);
         auto *midi = item(window->contentItem(), "midiView");
         QVERIFY(midi && midi->isVisible());
+        auto *outputTarget = item(window->contentItem(), "outputTarget");
+        QVERIFY(outputTarget && outputTarget->isVisible());
+        const QString route = outputTarget->property("text").toString();
+        QVERIFY(route.startsWith(QStringLiteral("Auto")));
+        if (backend.connected())
+            QVERIFY(route.contains(backend.deviceName()));
+        else
+            QVERIFY(route.contains(QStringLiteral("PC Speakers")));
         auto *pedalUnit = item(window->contentItem(), "pedalUnit");
         auto *softPedal = item(window->contentItem(), "softPedal");
         auto *sostPedal = item(window->contentItem(), "sostPedal");
@@ -1294,6 +1513,10 @@ private slots:
         QVERIFY(listHas(backend.pressedNotes(), 61));
         QVERIFY(!backend.waitMode());
         QTest::keyRelease(window, Qt::Key_W);
+        QTest::keyPress(window, Qt::Key_O);
+        QVERIFY(listHas(backend.pressedNotes(), 73));
+        QCOMPARE(backend.outputMode(), 0);
+        QTest::keyRelease(window, Qt::Key_O);
 
         auto *key = item(window->contentItem(), "key60");
         QVERIFY(key);
@@ -1350,6 +1573,19 @@ private slots:
         QTRY_VERIFY(hum->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!hum->property("visible").toBool());
+
+        QCOMPARE(backend.outputMode(), 0);
+        auto *outputBox = item(window->contentItem(), "outputBox");
+        QVERIFY(outputBox && outputBox->isVisible());
+        QCOMPARE(outputBox->property("currentIndex").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_O);
+        QCOMPARE(backend.outputMode(), 1);
+        QCOMPARE(outputBox->property("currentIndex").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_O);
+        QTest::keyClick(window, Qt::Key_O);
+        QTest::keyClick(window, Qt::Key_O);
+        QCOMPARE(backend.outputMode(), 0);
+        QCOMPARE(outputBox->property("currentIndex").toInt(), 0);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
