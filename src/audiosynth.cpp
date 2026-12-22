@@ -5,6 +5,7 @@
 #include <QAudioSink>
 #include <QIODevice>
 #include <QMediaDevices>
+#include <QTimer>
 
 #include <cmath>
 #include <limits>
@@ -23,23 +24,11 @@ double midiFrequency(int midi) {
 
 } // namespace
 
-class PianoPcm : public QIODevice {
-public:
-    PianoPcm(AudioSynth *synth, QObject *parent)
-        : QIODevice(parent), m_synth(synth) {}
-
-protected:
-    qint64 readData(char *data, qint64 maxSize) override { return m_synth->produce(data, maxSize); }
-    qint64 writeData(const char *, qint64) override { return -1; }
-    bool isSequential() const override { return true; }
-
-private:
-    AudioSynth *m_synth;
-};
-
 AudioSynth::AudioSynth(QObject *parent) : QObject(parent) {}
 
 AudioSynth::~AudioSynth() {
+    if (m_pumpTimer)
+        m_pumpTimer->stop();
     if (m_sink)
         m_sink->stop();
 }
@@ -66,14 +55,17 @@ void AudioSynth::ensureStarted() {
     if (output.isNull())
         return;
 
-    // Prefer 16-bit 44100, stereo then mono. Fall back to the device's own
-    // format when that pair is refused, still as 16-bit or float PCM.
+    // Prefer 16-bit 44100 stereo with an explicit FL/FR channel config so
+    // PipeWire maps it to front-left/front-right rather than aux channels.
     QAudioFormat format;
     format.setSampleRate(kRate);
     format.setSampleFormat(QAudioFormat::Int16);
     format.setChannelCount(2);
-    if (!output.isFormatSupported(format))
+    format.setChannelConfig(QAudioFormat::ChannelConfigStereo);
+    if (!output.isFormatSupported(format)) {
         format.setChannelCount(1);
+        format.setChannelConfig(QAudioFormat::ChannelConfigMono);
+    }
     if (!output.isFormatSupported(format)) {
         format = output.preferredFormat();
         if (format.sampleFormat() != QAudioFormat::Int16 && format.sampleFormat() != QAudioFormat::Float)
@@ -84,14 +76,12 @@ void AudioSynth::ensureStarted() {
             format.setChannelCount(2);
     }
 
-    auto *pcm = new PianoPcm(this, this);
-    if (!pcm->open(QIODevice::ReadOnly))
-        return;
-
+    // Push mode avoids pull-mode stalls on Qt's PulseAudio/PipeWire backend
+    // where sequential QIODevice::bytesAvailable() == 0 silences the stream.
     auto *sink = new QAudioSink(output, format, this);
-    const int bytes = format.bytesForFrames(2048);
+    const int bytes = format.bytesForFrames(1024);
     if (bytes > 0)
-        sink->setBufferSize(qMax(4096, bytes));
+        sink->setBufferSize(qMax(4096, bytes * 2));
     {
         QMutexLocker lock(&m_mutex);
         m_rate = format.sampleRate();
@@ -99,12 +89,37 @@ void AudioSynth::ensureStarted() {
         m_float = format.sampleFormat() == QAudioFormat::Float;
         m_sink = sink;
     }
-    sink->start(pcm);
-    if (sink->error() != QtAudio::NoError) {
+    QIODevice *io = sink->start();
+    if (!io || sink->error() != QtAudio::NoError) {
         sink->stop();
         QMutexLocker lock(&m_mutex);
         m_sink = nullptr;
+        m_sinkIo = nullptr;
+        return;
     }
+    m_sinkIo = io;
+    if (!m_pumpTimer) {
+        m_pumpTimer = new QTimer(this);
+        m_pumpTimer->setTimerType(Qt::PreciseTimer);
+        m_pumpTimer->setInterval(10);
+        connect(m_pumpTimer, &QTimer::timeout, this, &AudioSynth::pumpAudio);
+    }
+    pumpAudio();
+    m_pumpTimer->start();
+}
+
+void AudioSynth::pumpAudio() {
+    if (!m_sink || !m_sinkIo)
+        return;
+    const qint64 freeBytes = m_sink->bytesFree();
+    if (freeBytes <= 0)
+        return;
+    const qint64 want = qMin(freeBytes, qint64(16384));
+    if (m_chunk.size() < want)
+        m_chunk.resize(int(want));
+    const qint64 written = renderPcm(m_chunk.data(), want);
+    if (written > 0)
+        m_sinkIo->write(m_chunk.constData(), written);
 }
 
 void AudioSynth::noteOn(int midi, int velocity) {
@@ -119,6 +134,7 @@ void AudioSynth::noteOn(int midi, int velocity) {
         trigger(midi, qBound(1, velocity, 127));
     }
     ensureStarted();
+    pumpAudio();
 }
 
 void AudioSynth::noteOff(int midi) {
@@ -264,7 +280,7 @@ double AudioSynth::mixSample() {
     return std::tanh(mix * 0.42);
 }
 
-qint64 AudioSynth::produce(char *data, qint64 maxSize) {
+qint64 AudioSynth::renderPcm(char *data, qint64 maxSize) {
     if (!data || maxSize <= 0)
         return 0;
     QMutexLocker lock(&m_mutex);

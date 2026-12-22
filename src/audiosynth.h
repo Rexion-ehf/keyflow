@@ -6,6 +6,8 @@
 #include <array>
 
 class QAudioSink;
+class QIODevice;
+class QTimer;
 
 // Warm polyphonic piano. The platform audio device is opened on the first
 // note, never in the constructor, so launching the app does not wait on it.
@@ -23,6 +25,8 @@ public:
     void setSustain(int value);
     void setSoft(bool down);
     int activeVoiceCount() const;
+    // Render PCM bytes directly (used by push-mode audio feed and unit tests).
+    qint64 renderPcm(char *data, qint64 maxSize);
 
     // True after the first note that asked the synth to start. Stays false
     // through construction, pedals, and note-offs, which is what the tests lock.
@@ -31,8 +35,6 @@ public:
     bool sinkOpen() const;
 
 private:
-    friend class PianoPcm;
-
     static constexpr int kVoices = 32;
     static constexpr int kRate = 44100;
 
@@ -50,15 +52,18 @@ private:
 
     bool hardwareBlocked() const;
     void ensureStarted();
+    void pumpAudio();
     void trigger(int midi, int velocity);
     Voice *allocate();
     void release(Voice &voice);
-    qint64 produce(char *data, qint64 maxSize);
     double mixSample();
 
     mutable QMutex m_mutex;
     std::array<Voice, kVoices> m_voices{};
     QAudioSink *m_sink = nullptr;
+    QIODevice *m_sinkIo = nullptr;
+    QTimer *m_pumpTimer = nullptr;
+    QByteArray m_chunk;
     int m_sustain = 0;
     int m_rate = kRate;
     int m_channels = 2;

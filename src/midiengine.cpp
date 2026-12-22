@@ -189,7 +189,9 @@ void MidiEngine::rescan() {
         if (client == SND_SEQ_CLIENT_SYSTEM || client == m_clientId)
             continue;
         const QString clientName = QString::fromLocal8Bit(snd_seq_client_info_get_name(clientInfo));
-        if (clientName.contains(QStringLiteral("Midi Through"), Qt::CaseInsensitive))
+        if (clientName.contains(QStringLiteral("Midi Through"), Qt::CaseInsensitive)
+            || clientName.compare(QStringLiteral("Keyflow"), Qt::CaseInsensitive) == 0
+            || clientName.startsWith(QStringLiteral("PipeWire"), Qt::CaseInsensitive))
             continue;
         Device device;
         device.client = client;
