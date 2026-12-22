@@ -6,6 +6,8 @@ Keyflow is a piano practice app for the Casio CDP-S150 and any class-compliant U
 
 Five songs are built in. Keyflow also loads `.mid` and `.midi` files from `~/.local/share/keyflow/midi` and `~/Music/midi` when those folders exist. Set `KEYFLOW_MIDI_DIR` to scan one folder, or `none` to skip them. A `manifest.json` in the folder supplies the title and group; anything else in the folder is added from its file name. Press `/` to search the library. Open any other `.mid` file from the header to practice it.
 
+Import Audio transcribes MP3, WAV, FLAC, OGG, M4A, or Opus through `audio2midi` and adds the result to the library. Hum / Sing (`H`) records from the microphone or desktop audio with `pw-record`, then transcribes humming or singing into MIDI with a detected key, tempo, and recommended chords.
+
 Demo Listen plays the song for you, including through a connected keyboard, and lets you jam along without Wait Mode or scoring.
 
 ## Shortcuts
@@ -21,9 +23,10 @@ Demo Listen plays the song for you, including through a connected keyboard, and 
 | N | Next drill |
 | T | Send a test chord |
 | C | Toggle PC piano keys |
+| H | Hum or sing to MIDI |
 | ? | Show or hide the shortcuts |
 | Q | Quit |
 | A S D F G H J K L ; | White keys from C4, when PC keys are on |
 | W E T Y U O P | Black keys, when PC keys are on |
 
-While PC keys are on, W, D, and T are piano keys. Wait Mode, Demo, and the test chord stay on the buttons. Press `?` in the app for the same list.
+While PC keys are on, W, D, T, and H are piano keys. Wait Mode, Demo, the test chord, and Hum / Sing stay on the buttons. Press `?` in the app for the same list.

@@ -85,9 +85,11 @@ PortalFilePicker::PortalFilePicker(QObject *parent) : FilePicker(parent) {
 PortalFilePicker::~PortalFilePicker() {
     closePendingRequest();
     clearPending();
+    finishAudio({});
 }
 
 void PortalFilePicker::openMidi() {
+    finishAudio({});
     PortalFileFilter midi;
     midi.name = tr("MIDI files");
     midi.rules = {{1, QStringLiteral("audio/midi")},
@@ -106,6 +108,41 @@ void PortalFilePicker::openMidi() {
     options.insert(QStringLiteral("filters"), QVariant::fromValue(PortalFileFilters{midi, all}));
     options.insert(QStringLiteral("current_filter"), QVariant::fromValue(midi));
     requestFile(QStringLiteral("OpenFile"), tr("Open a MIDI file"), options);
+}
+
+void PortalFilePicker::pickAudio(QWindow *parent, Callback done) {
+    Q_UNUSED(parent);
+    finishAudio({});
+    m_audioCallback = std::move(done);
+    m_pickingAudio = true;
+
+    PortalFileFilter audio;
+    audio.name = tr("Audio files");
+    audio.rules = {{0, QStringLiteral("*.mp3")}, {0, QStringLiteral("*.wav")},  {0, QStringLiteral("*.flac")},
+                   {0, QStringLiteral("*.ogg")}, {0, QStringLiteral("*.m4a")}, {0, QStringLiteral("*.opus")}};
+    PortalFileFilter all;
+    all.name = tr("All files");
+    all.rules = {{0, QStringLiteral("*")}};
+
+    QVariantMap options;
+    options.insert(QStringLiteral("accept_label"), tr("Open"));
+    options.insert(QStringLiteral("modal"), true);
+    options.insert(QStringLiteral("multiple"), false);
+    options.insert(QStringLiteral("current_folder"), portalPathBytes(QDir::homePath()));
+    options.insert(QStringLiteral("filters"), QVariant::fromValue(PortalFileFilters{audio, all}));
+    options.insert(QStringLiteral("current_filter"), QVariant::fromValue(audio));
+    requestFile(QStringLiteral("OpenFile"), tr("Open an audio file"), options);
+    if (!m_pending)
+        finishAudio({});
+}
+
+void PortalFilePicker::finishAudio(const QString &path) {
+    if (!m_audioCallback)
+        return;
+    Callback done = std::move(m_audioCallback);
+    m_audioCallback = {};
+    m_pickingAudio = false;
+    done(path);
 }
 
 bool PortalFilePicker::connectToRequestPath(const QString &path) {
@@ -162,8 +199,11 @@ void PortalFilePicker::requestFile(const QString &method, const QString &title, 
         if (generation != m_pendingGeneration || !m_pending)
             return;
         if (reply.isError()) {
+            const bool audio = m_pickingAudio;
             clearPending();
             emit failed(tr("The portal file picker failed: %1").arg(reply.error().message()));
+            if (audio)
+                finishAudio({});
             return;
         }
         const QString actual = reply.value().path();
@@ -172,18 +212,29 @@ void PortalFilePicker::requestFile(const QString &method, const QString &title, 
                                                      QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Response"),
                                                      this, SLOT(handleResponse(uint,QVariantMap)));
             if (!connectToRequestPath(actual)) {
+                const bool audio = m_pickingAudio;
                 clearPending();
                 emit failed(tr("Could not listen for the portal file picker response."));
+                if (audio)
+                    finishAudio({});
             }
         }
     });
 }
 
 void PortalFilePicker::handleResponse(uint response, const QVariantMap &results) {
+    const bool audio = m_pickingAudio;
     clearPending();
+    const QStringList uris = results.value(QStringLiteral("uris")).toStringList();
+    if (audio) {
+        if (response != 0 || uris.isEmpty())
+            finishAudio({});
+        else
+            finishAudio(QUrl(uris.first()).toLocalFile());
+        return;
+    }
     if (response != 0)
         return;
-    const QStringList uris = results.value(QStringLiteral("uris")).toStringList();
     if (uris.isEmpty())
         return;
     emit openSelected(QUrl(uris.first()));

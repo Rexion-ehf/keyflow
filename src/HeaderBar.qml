@@ -8,6 +8,7 @@ Item {
     id: root
     implicitHeight: column.implicitHeight + 16
     readonly property bool popupOpen: songPopup.opened || deviceBox.popup.opened || difficultyBox.popup.opened
+    signal humRequested()
 
     function openSongSearch() {
         songPopup.open()
@@ -82,9 +83,42 @@ Item {
 
             Item { Layout.fillWidth: true }
 
+            RowLayout {
+                visible: backend.transcribing
+                spacing: 6
+                BusyIndicator {
+                    running: backend.transcribing
+                    implicitWidth: 16
+                    implicitHeight: 16
+                }
+                Label {
+                    text: backend.transcribeStatus
+                    font.pixelSize: 12
+                    color: theme.colors.muted
+                    elide: Text.ElideRight
+                    Layout.maximumWidth: 160
+                }
+            }
+
             AccentButton {
                 text: qsTr("Open MIDI")
+                leftPadding: 8
+                rightPadding: 8
                 onClicked: backend.openMidi()
+            }
+            AccentButton {
+                text: qsTr("Import Audio")
+                leftPadding: 8
+                rightPadding: 8
+                enabled: !backend.transcribing
+                onClicked: backend.importAudio()
+            }
+            AccentButton {
+                text: qsTr("Hum / Sing")
+                leftPadding: 8
+                rightPadding: 8
+                enabled: !backend.transcribing && !backend.recording
+                onClicked: root.humRequested()
             }
 
             Label {

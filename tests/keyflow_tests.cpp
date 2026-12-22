@@ -12,6 +12,7 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <QWindow>
 
 #include "backend.h"
 #include "filepicker.h"
@@ -246,8 +247,49 @@ bool listHas(const QVariantList &list, int midi) {
 class FakePicker : public FilePicker {
 public:
     int opens = 0;
+    int audioPicks = 0;
+    QString audioPath;
     void openMidi() override { ++opens; }
+    void pickAudio(QWindow *, Callback done) override {
+        ++audioPicks;
+        done(audioPath);
+    }
 };
+
+QString fakeAudio2Midi(const QString &directory, const QByteArray &midi) {
+    const QString midiPath = directory + "/template.mid";
+    write(midiPath, midi);
+    const QString command = directory + "/audio2midi";
+    write(command, QByteArray("#!/bin/bash\n"
+                              "out=\"\"\n"
+                              "while [ $# -gt 0 ]; do\n"
+                              "  if [ \"$1\" = \"--out\" ]; then out=\"$2\"; shift 2; else shift; fi\n"
+                              "done\n"
+                              "cp '")
+                       + QFile::encodeName(midiPath) + "' \"$out\"\n"
+                       "cat <<EOF\n"
+                       "{\"midi\":\"$out\",\"key\":\"C Major\",\"bpm\":108.0,"
+                       "\"scale\":[\"C\",\"D\",\"E\",\"F\",\"G\",\"A\",\"B\"],\"note_count\":34,"
+                       "\"chords\":[{\"bar\":1,\"chord\":\"C\",\"notes\":[\"C3\",\"E3\",\"G3\"],"
+                       "\"alternatives\":[\"Am\",\"Em\"]},"
+                       "{\"bar\":2,\"chord\":\"G\",\"notes\":[\"G2\",\"B2\",\"D3\"],"
+                       "\"alternatives\":[\"Em\",\"Dm\"]}]}\n"
+                       "EOF\n");
+    QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    return command;
+}
+
+QString fakePwRecord(const QString &directory) {
+    const QString command = directory + "/pw-record";
+    write(command, "#!/bin/bash\n"
+                   "wav=\"$1\"\n"
+                   "for arg in \"$@\"; do wav=\"$arg\"; done\n"
+                   ": > \"$wav\"\n"
+                   "trap 'exit 0' INT TERM\n"
+                   "while true; do sleep 0.05; done\n");
+    QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    return command;
+}
 
 class EnvVar {
 public:
@@ -1298,7 +1340,142 @@ private slots:
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(!songPopup->property("opened").toBool());
         QCOMPARE(backend.songTitle(), QStringLiteral("Twinkle Twinkle (Warmup)"));
+        QTRY_VERIFY(!songPopup->property("visible").toBool());
 
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTest::keyClick(window, Qt::Key_H);
+        auto *hum = window->findChild<QObject *>("humDialog");
+        QVERIFY(hum);
+        QTRY_VERIFY(hum->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!hum->property("visible").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void transcribesAudioFileIntoMidiAndHarmony() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray body = QByteArray::fromHex("00903c408360803c0000ff2f00");
+        const QByteArray midi = smf(0, 480, {body});
+        const QString bin = fakeAudio2Midi(dir.path(), midi);
+        EnvVar tool("KEYFLOW_AUDIO2MIDI_BIN", bin.toUtf8());
+        EnvVar midiDir("KEYFLOW_MIDI_DIR", dir.filePath("midi").toUtf8());
+        QVERIFY(QDir().mkpath(dir.filePath("midi")));
+        const QString wav = dir.filePath("song.wav");
+        QVERIFY(write(wav, "RIFF"));
+
+        Backend backend;
+        QCOMPARE(backend.totalSongCount(), 5);
+        backend.transcribeAudioFile(wav, false, true);
+        QTRY_VERIFY(!backend.transcribing());
+        QCOMPARE(backend.loadError(), QString());
+        QCOMPARE(backend.detectedKey(), QStringLiteral("C Major"));
+        QVERIFY(closeTo(backend.detectedBpm(), 108.0, 0.01));
+        QCOMPARE(backend.detectedScale(),
+                 QStringList({QStringLiteral("C"), QStringLiteral("D"), QStringLiteral("E"), QStringLiteral("F"),
+                              QStringLiteral("G"), QStringLiteral("A"), QStringLiteral("B")}));
+        QCOMPARE(backend.recommendedChords().size(), 2);
+        const QVariantMap first = backend.recommendedChords().at(0).toMap();
+        QCOMPARE(first.value(QStringLiteral("bar")).toInt(), 1);
+        QCOMPARE(first.value(QStringLiteral("chord")).toString(), QStringLiteral("C"));
+        QCOMPARE(first.value(QStringLiteral("notes")).toStringList(),
+                 QStringList({QStringLiteral("C3"), QStringLiteral("E3"), QStringLiteral("G3")}));
+        QCOMPARE(first.value(QStringLiteral("alternatives")).toStringList(),
+                 QStringList({QStringLiteral("Am"), QStringLiteral("Em")}));
+        QVERIFY(backend.hasHarmonyInfo());
+        QCOMPARE(backend.view(), 0);
+        QCOMPARE(backend.songTitle(), QStringLiteral("song"));
+        QCOMPARE(backend.activeNoteCount(), 1);
+        QCOMPARE(backend.activeNotes().at(0).toMap().value(QStringLiteral("midi")).toInt(), 60);
+
+        FakePicker picker;
+        picker.audioPath = wav;
+        Backend imported(&picker);
+        imported.importAudio(true);
+        QCOMPARE(picker.audioPicks, 1);
+        QTRY_VERIFY(!imported.transcribing());
+        QCOMPARE(imported.detectedKey(), QStringLiteral("C Major"));
+        QVERIFY(imported.hasHarmonyInfo());
+
+        imported.clearHarmonyInfo();
+        QVERIFY(!imported.hasHarmonyInfo());
+        QCOMPARE(imported.detectedKey(), QString());
+        QVERIFY(imported.recommendedChords().isEmpty());
+    }
+
+    void missingAudio2MidiReportsError() {
+        EnvVar tool("KEYFLOW_AUDIO2MIDI_BIN", "/no/such/audio2midi");
+        Backend backend;
+        backend.transcribeAudioFile(QStringLiteral("song.wav"), false, true);
+        QVERIFY(!backend.transcribing());
+        QVERIFY(backend.loadError().contains(QStringLiteral("audio2midi")));
+        QVERIFY(!backend.hasHarmonyInfo());
+    }
+
+    void recordingRoundTripTranscribes() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray body = QByteArray::fromHex("00903c408360803c0000ff2f00");
+        const QByteArray midi = smf(0, 480, {body});
+        EnvVar tool("KEYFLOW_AUDIO2MIDI_BIN", fakeAudio2Midi(dir.path(), midi).toUtf8());
+        EnvVar rec("KEYFLOW_PW_RECORD_BIN", fakePwRecord(dir.path()).toUtf8());
+        EnvVar midiDir("KEYFLOW_MIDI_DIR", dir.filePath("midi").toUtf8());
+        QVERIFY(QDir().mkpath(dir.filePath("midi")));
+
+        Backend backend;
+        backend.startRecording(false);
+        QTRY_VERIFY(backend.recording());
+        QCOMPARE(backend.recordingSeconds(), 0);
+        backend.stopRecordingAndTranscribe(true);
+        QTRY_VERIFY(!backend.recording());
+        QTRY_VERIFY(!backend.transcribing());
+        QCOMPARE(backend.loadError(), QString());
+        QCOMPARE(backend.detectedKey(), QStringLiteral("C Major"));
+        QVERIFY(backend.hasHarmonyInfo());
+        QCOMPARE(backend.view(), 0);
+        QCOMPARE(backend.activeNoteCount(), 1);
+
+        Backend missing;
+        EnvVar gone("KEYFLOW_PW_RECORD_BIN", "/no/such/pw-record");
+        missing.startRecording(false);
+        QVERIFY(!missing.recording());
+        QVERIFY(missing.loadError().contains(QStringLiteral("pw-record")));
+    }
+
+    void humDialogOpensFromShortcut() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend;
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        QTest::keyClick(window, Qt::Key_H);
+        auto *hum = window->findChild<QObject *>("humDialog");
+        QVERIFY(hum);
+        QTRY_VERIFY(hum->property("opened").toBool());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!hum->property("visible").toBool());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }

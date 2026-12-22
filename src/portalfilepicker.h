@@ -18,6 +18,7 @@ public:
     ~PortalFilePicker() override;
 
     void openMidi() override;
+    void pickAudio(QWindow *parent, Callback done) override;
 
 private slots:
     void handleResponse(uint response, const QVariantMap &results);
@@ -27,9 +28,12 @@ private:
     bool connectToRequestPath(const QString &path);
     void clearPending();
     void closePendingRequest();
+    void finishAudio(const QString &path);
 
     QString m_pendingPath;
     bool m_pending = false;
+    bool m_pickingAudio = false;
+    Callback m_audioCallback;
     int m_pendingGeneration = 0;
     QDBusPendingCallWatcher *m_pendingWatcher = nullptr;
 };

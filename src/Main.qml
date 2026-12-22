@@ -19,7 +19,7 @@ ApplicationWindow {
     Material.foreground: theme.foreground
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
-    readonly property bool chromeOpen: help.opened || topBar.popupOpen
+    readonly property bool chromeOpen: help.opened || topBar.popupOpen || humDialog.opened
 
     // PC piano keys are an application event filter, so they also see key-up.
     // They stay off unless this is on and no popup is eating the keyboard.
@@ -108,6 +108,12 @@ ApplicationWindow {
         enabled: !win.chromeOpen
         onActivated: backend.computerKeys = !backend.computerKeys
     }
+    Shortcut {
+        sequence: "H"
+        context: Qt.WindowShortcut
+        enabled: !win.chromeOpen && !backend.computerKeys
+        onActivated: humDialog.open()
+    }
 
     Item {
         anchors.fill: parent
@@ -121,6 +127,7 @@ ApplicationWindow {
             HeaderBar {
                 id: topBar
                 Layout.fillWidth: true
+                onHumRequested: humDialog.open()
             }
 
             StackLayout {
@@ -176,6 +183,7 @@ ApplicationWindow {
                     { keys: "N", action: qsTr("Next drill") },
                     { keys: "T", action: qsTr("Send a test chord") },
                     { keys: "C", action: qsTr("Toggle PC piano keys") },
+                    { keys: "H", action: qsTr("Hum or sing to MIDI") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") },
                     { keys: "A S D F G H J K L ;", action: qsTr("White keys from C4, when PC keys are on") },
@@ -201,11 +209,13 @@ ApplicationWindow {
             }
 
             Label {
-                text: qsTr("While PC keys are on, W, D, and T are piano keys. Wait Mode, Demo, and the test chord stay on the buttons.")
+                text: qsTr("While PC keys are on, W, D, T, and H are piano keys. Wait Mode, Demo, the test chord, and Hum / Sing stay on the buttons.")
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
                 color: theme.colors.muted
             }
         }
     }
+
+    HumDialog { id: humDialog }
 }

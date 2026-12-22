@@ -3,6 +3,7 @@
         <file alias="Main.qml">Main.qml</file>
         <file alias="AccentButton.qml">AccentButton.qml</file>
         <file alias="HeaderBar.qml">HeaderBar.qml</file>
+        <file alias="HumDialog.qml">HumDialog.qml</file>
         <file alias="PlayPage.qml">PlayPage.qml</file>
         <file alias="TrainPage.qml">TrainPage.qml</file>
         <file alias="MidiPage.qml">MidiPage.qml</file>

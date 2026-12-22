@@ -1,11 +1,15 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QEventLoopLocker>
+#include <QJsonObject>
 #include <QKeyEvent>
 #include <QObject>
+#include <QProcess>
 #include <QTimer>
 #include <QVariantList>
 #include <QVector>
+#include <memory>
 
 #include "filepicker.h"
 #include "midiengine.h"
@@ -79,6 +83,15 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList midiLog READ midiLog NOTIFY logChanged)
     Q_PROPERTY(bool computerKeys READ computerKeys WRITE setComputerKeys NOTIFY computerKeysChanged)
     Q_PROPERTY(bool captureComputerKeys READ captureComputerKeys WRITE setCaptureComputerKeys NOTIFY captureChanged)
+    Q_PROPERTY(bool recording READ recording NOTIFY recordingChanged)
+    Q_PROPERTY(int recordingSeconds READ recordingSeconds NOTIFY recordingChanged)
+    Q_PROPERTY(bool transcribing READ transcribing NOTIFY transcribingChanged)
+    Q_PROPERTY(QString transcribeStatus READ transcribeStatus NOTIFY transcribingChanged)
+    Q_PROPERTY(QString detectedKey READ detectedKey NOTIFY harmonyChanged)
+    Q_PROPERTY(double detectedBpm READ detectedBpm NOTIFY harmonyChanged)
+    Q_PROPERTY(QStringList detectedScale READ detectedScale NOTIFY harmonyChanged)
+    Q_PROPERTY(QVariantList recommendedChords READ recommendedChords NOTIFY harmonyChanged)
+    Q_PROPERTY(bool hasHarmonyInfo READ hasHarmonyInfo NOTIFY harmonyChanged)
 
 public:
     explicit Backend(FilePicker *picker = nullptr, QObject *parent = nullptr);
@@ -162,12 +175,27 @@ public:
     void setComputerKeys(bool on);
     bool captureComputerKeys() const { return m_captureKeys; }
     void setCaptureComputerKeys(bool on);
+    bool recording() const { return m_recording; }
+    int recordingSeconds() const { return m_recordingSeconds; }
+    bool transcribing() const { return m_transcribing; }
+    QString transcribeStatus() const { return m_transcribeStatus; }
+    QString detectedKey() const { return m_detectedKey; }
+    double detectedBpm() const { return m_detectedBpm; }
+    QStringList detectedScale() const { return m_detectedScale; }
+    QVariantList recommendedChords() const { return m_recommendedChords; }
+    bool hasHarmonyInfo() const { return m_hasHarmonyInfo; }
 
     Q_INVOKABLE void togglePlaying();
     Q_INVOKABLE void restart();
     Q_INVOKABLE void toggleWaitMode();
     Q_INVOKABLE void toggleDemoMode();
     Q_INVOKABLE void openMidi();
+    Q_INVOKABLE void importAudio(bool addHarmony = true);
+    Q_INVOKABLE void transcribeAudioFile(const QString &audioPath, bool humMode, bool addHarmony);
+    Q_INVOKABLE void startRecording(bool desktopAudio = false);
+    Q_INVOKABLE void stopRecordingAndTranscribe(bool addHarmony = true);
+    Q_INVOKABLE void cancelRecording();
+    Q_INVOKABLE void clearHarmonyInfo();
     Q_INVOKABLE bool loadMidiFile(const QString &path);
     Q_INVOKABLE void sendTestChord();
     Q_INVOKABLE void simulateNoteOn(int midi);
@@ -209,6 +237,9 @@ signals:
     void logChanged();
     void computerKeysChanged();
     void captureChanged();
+    void recordingChanged();
+    void transcribingChanged();
+    void harmonyChanged();
 
 private:
     enum class Mark { None, Perfect, Good, Early, Late, Miss, Wrong };
@@ -256,6 +287,18 @@ private:
     void applyPedal(int cc, int value, const QString &sourceKey, const QString &sourceName);
     QString titleFor(const Entry &entry) const;
     QString describe(MidiError error) const;
+    QString resolveAudio2Midi() const;
+    QString resolvePwRecord() const;
+    QString midiOutputDir() const;
+    QString uniqueMidiPath(const QString &stem) const;
+    void spawnPwRecord(const QString &bin, const QString &target);
+    void stopRecordProcess();
+    void finishTranscribe(const QString &error);
+    void onAudio2MidiFinished(int code, QProcess::ExitStatus status);
+    void onAudio2MidiError(QProcess::ProcessError error);
+    void onPwRecordFinished(int code, QProcess::ExitStatus status);
+    void onPwRecordError(QProcess::ProcessError error);
+    void applyHarmony(const QJsonObject &object);
     QString chordName(int id) const;
     QString scaleName(int id) const;
     QString intervalName(int id) const;
@@ -328,4 +371,27 @@ private:
     Action m_action = Action::None;
     bool m_computerKeys = false;
     bool m_captureKeys = false;
+
+    QProcess m_audio2midi;
+    QProcess m_pwRecord;
+    QProcess m_pactl;
+    QTimer m_recordTick;
+    std::shared_ptr<QEventLoopLocker> m_audioLocker;
+    std::shared_ptr<QEventLoopLocker> m_recordLocker;
+    QString m_recordPath;
+    QString m_pendingMidiOut;
+    QString m_transcribeStatus;
+    QString m_detectedKey;
+    double m_detectedBpm = 0;
+    QStringList m_detectedScale;
+    QVariantList m_recommendedChords;
+    bool m_recording = false;
+    int m_recordingSeconds = 0;
+    bool m_transcribing = false;
+    bool m_hasHarmonyInfo = false;
+    bool m_transcribeOnStop = false;
+    bool m_harmonyOnStop = true;
+    bool m_awaitingSink = false;
+    int m_recordGeneration = 0;
+    QString m_pwRecordBin;
 };

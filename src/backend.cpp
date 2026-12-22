@@ -2,6 +2,7 @@
 
 #include "portalfilepicker.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -14,8 +15,13 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSet>
+#include <QStandardPaths>
 #include <QTime>
 #include <QUrl>
+#include <QWindow>
+
+#include <signal.h>
+#include <sys/types.h>
 
 namespace {
 
@@ -97,6 +103,38 @@ Backend::Backend(FilePicker *picker, QObject *parent)
         m_flashKind.clear();
         emit feedbackChanged();
     });
+    m_recordTick.setInterval(1000);
+    connect(&m_recordTick, &QTimer::timeout, this, [this] {
+        ++m_recordingSeconds;
+        emit recordingChanged();
+    });
+    m_audio2midi.setStandardInputFile(QProcess::nullDevice());
+    m_pwRecord.setStandardInputFile(QProcess::nullDevice());
+    m_pactl.setStandardInputFile(QProcess::nullDevice());
+    connect(&m_audio2midi, &QProcess::finished, this, &Backend::onAudio2MidiFinished);
+    connect(&m_audio2midi, &QProcess::errorOccurred, this, &Backend::onAudio2MidiError);
+    connect(&m_pwRecord, &QProcess::finished, this, &Backend::onPwRecordFinished);
+    connect(&m_pwRecord, &QProcess::errorOccurred, this, &Backend::onPwRecordError);
+    connect(&m_pactl, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        if (!m_awaitingSink)
+            return;
+        m_awaitingSink = false;
+        QString target;
+        if (code == 0 && status == QProcess::NormalExit) {
+            const QString sink = QString::fromUtf8(m_pactl.readAllStandardOutput()).trimmed();
+            if (!sink.isEmpty())
+                target = sink + QStringLiteral(".monitor");
+        }
+        spawnPwRecord(m_pwRecordBin, target);
+    });
+    connect(&m_pactl, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (!m_awaitingSink)
+            return;
+        if (error != QProcess::FailedToStart)
+            return;
+        m_awaitingSink = false;
+        spawnPwRecord(m_pwRecordBin, {});
+    });
     if (qApp)
         qApp->installEventFilter(this);
 
@@ -141,6 +179,21 @@ Backend::Backend(FilePicker *picker, QObject *parent)
 
 Backend::~Backend() {
     silenceDemo();
+    m_audio2midi.disconnect();
+    m_pwRecord.disconnect();
+    m_pactl.disconnect();
+    if (m_audio2midi.state() != QProcess::NotRunning) {
+        m_audio2midi.kill();
+        m_audio2midi.waitForFinished(1000);
+    }
+    if (m_pwRecord.state() != QProcess::NotRunning) {
+        m_pwRecord.kill();
+        m_pwRecord.waitForFinished(1000);
+    }
+    if (m_pactl.state() != QProcess::NotRunning) {
+        m_pactl.kill();
+        m_pactl.waitForFinished(1000);
+    }
     if (qApp)
         qApp->removeEventFilter(this);
 }
@@ -659,6 +712,309 @@ void Backend::openMidi() {
     m_picker->openMidi();
 }
 
+void Backend::importAudio(bool addHarmony) {
+    QWindow *parent = QGuiApplication::focusWindow();
+    if (!parent) {
+        const auto windows = QGuiApplication::allWindows();
+        if (!windows.isEmpty())
+            parent = windows.first();
+    }
+    m_picker->pickAudio(parent, [this, addHarmony](const QString &path) {
+        if (path.isEmpty())
+            return;
+        transcribeAudioFile(path, false, addHarmony);
+    });
+}
+
+QString Backend::resolveAudio2Midi() const {
+    const QString env = qEnvironmentVariable("KEYFLOW_AUDIO2MIDI_BIN");
+    if (!env.isEmpty())
+        return env;
+    const QString found = QStandardPaths::findExecutable(QStringLiteral("audio2midi"));
+    if (!found.isEmpty())
+        return found;
+    const QString home = QDir::homePath() + QStringLiteral("/.local/bin/audio2midi");
+    if (QFileInfo::exists(home))
+        return home;
+    return {};
+}
+
+QString Backend::resolvePwRecord() const {
+    const QString env = qEnvironmentVariable("KEYFLOW_PW_RECORD_BIN");
+    if (!env.isEmpty())
+        return env;
+    return QStandardPaths::findExecutable(QStringLiteral("pw-record"));
+}
+
+QString Backend::midiOutputDir() const {
+    if (qEnvironmentVariableIsSet("KEYFLOW_MIDI_DIR")) {
+        const QString value = qEnvironmentVariable("KEYFLOW_MIDI_DIR");
+        if (value.isEmpty() || value == QLatin1String("none"))
+            return QDir::tempPath();
+        return value;
+    }
+    return QDir::homePath() + QStringLiteral("/.local/share/keyflow/midi");
+}
+
+QString Backend::uniqueMidiPath(const QString &stem) const {
+    const QString directory = midiOutputDir();
+    QDir().mkpath(directory);
+    QString path = QDir(directory).filePath(stem + QStringLiteral(".mid"));
+    int n = 2;
+    while (QFileInfo::exists(path))
+        path = QDir(directory).filePath(stem + QStringLiteral("-%1.mid").arg(n++));
+    return path;
+}
+
+void Backend::transcribeAudioFile(const QString &audioPath, bool humMode, bool addHarmony) {
+    if (m_transcribing)
+        return;
+    m_portalError.clear();
+    emit statusChanged();
+    const QString bin = resolveAudio2Midi();
+    if (bin.isEmpty() || !QFileInfo::exists(bin) || !QFileInfo(bin).isExecutable()) {
+        m_portalError = tr("audio2midi is required to import audio or transcribe humming. Install it and try again.");
+        emit statusChanged();
+        return;
+    }
+    if (audioPath.isEmpty() || !QFileInfo::exists(audioPath)) {
+        m_portalError = tr("Could not read %1").arg(audioPath);
+        emit statusChanged();
+        return;
+    }
+
+    QString stem = QFileInfo(audioPath).completeBaseName();
+    if (stem.isEmpty())
+        stem = QStringLiteral("hum");
+    m_pendingMidiOut = uniqueMidiPath(stem);
+
+    QStringList args{QFileInfo(audioPath).absoluteFilePath()};
+    if (humMode)
+        args << QStringLiteral("--hum");
+    if (addHarmony)
+        args << QStringLiteral("--harmony");
+    args << QStringLiteral("--out") << m_pendingMidiOut << QStringLiteral("--json");
+
+    m_detectedKey.clear();
+    m_detectedBpm = 0;
+    m_detectedScale.clear();
+    m_recommendedChords.clear();
+    m_hasHarmonyInfo = false;
+    emit harmonyChanged();
+
+    m_transcribing = true;
+    m_transcribeStatus = tr("Transcribing…");
+    m_audioLocker = std::make_shared<QEventLoopLocker>();
+    emit transcribingChanged();
+    m_audio2midi.start(bin, args);
+}
+
+void Backend::finishTranscribe(const QString &error) {
+    if (!m_transcribing)
+        return;
+    m_transcribing = false;
+    m_transcribeStatus.clear();
+    m_audioLocker.reset();
+    if (!error.isEmpty()) {
+        m_portalError = error;
+        emit statusChanged();
+    }
+    emit transcribingChanged();
+}
+
+void Backend::applyHarmony(const QJsonObject &object) {
+    m_detectedKey = object.value(QStringLiteral("key")).toString();
+    m_detectedBpm = object.value(QStringLiteral("bpm")).toDouble();
+    m_detectedScale.clear();
+    for (const QJsonValue &note : object.value(QStringLiteral("scale")).toArray())
+        m_detectedScale << note.toString();
+    m_recommendedChords.clear();
+    for (const QJsonValue &value : object.value(QStringLiteral("chords")).toArray()) {
+        if (!value.isObject())
+            continue;
+        const QJsonObject chord = value.toObject();
+        QVariantMap map;
+        map.insert(QStringLiteral("bar"), chord.value(QStringLiteral("bar")).toInt());
+        map.insert(QStringLiteral("chord"), chord.value(QStringLiteral("chord")).toString());
+        QStringList notes;
+        for (const QJsonValue &note : chord.value(QStringLiteral("notes")).toArray())
+            notes << note.toString();
+        map.insert(QStringLiteral("notes"), notes);
+        QStringList alternatives;
+        for (const QJsonValue &note : chord.value(QStringLiteral("alternatives")).toArray())
+            alternatives << note.toString();
+        map.insert(QStringLiteral("alternatives"), alternatives);
+        m_recommendedChords.append(map);
+    }
+    m_hasHarmonyInfo = !m_detectedKey.isEmpty() || !m_recommendedChords.isEmpty();
+    emit harmonyChanged();
+}
+
+void Backend::onAudio2MidiFinished(int code, QProcess::ExitStatus status) {
+    if (!m_transcribing)
+        return;
+    const QByteArray out = m_audio2midi.readAllStandardOutput();
+    const QByteArray err = m_audio2midi.readAllStandardError();
+    const QJsonDocument doc = QJsonDocument::fromJson(out);
+    const QJsonObject object = doc.object();
+    if (status != QProcess::NormalExit || code != 0) {
+        QString message = object.value(QStringLiteral("error")).toString();
+        if (message.isEmpty())
+            message = QString::fromUtf8(err).trimmed();
+        if (message.isEmpty())
+            message = tr("audio2midi failed.");
+        finishTranscribe(message);
+        return;
+    }
+    if (object.contains(QStringLiteral("error"))) {
+        finishTranscribe(object.value(QStringLiteral("error")).toString());
+        return;
+    }
+    applyHarmony(object);
+    QString midiPath = object.value(QStringLiteral("midi")).toString();
+    if (midiPath.isEmpty() || !QFileInfo::exists(midiPath))
+        midiPath = m_pendingMidiOut;
+    finishTranscribe({});
+    if (!loadMidiFile(midiPath))
+        return;
+    setView(0);
+}
+
+void Backend::onAudio2MidiError(QProcess::ProcessError error) {
+    if (error != QProcess::FailedToStart)
+        return;
+    finishTranscribe(tr("Could not start audio2midi."));
+}
+
+void Backend::startRecording(bool desktopAudio) {
+    if (m_recording || m_transcribing)
+        return;
+    m_portalError.clear();
+    emit statusChanged();
+    const QString bin = resolvePwRecord();
+    if (bin.isEmpty() || !QFileInfo::exists(bin) || !QFileInfo(bin).isExecutable()) {
+        m_portalError = tr("pw-record is required to record audio. Install PipeWire and try again.");
+        emit statusChanged();
+        return;
+    }
+    m_recordPath = QDir::temp().filePath(QStringLiteral("keyflow-hum-%1.wav").arg(QDateTime::currentMSecsSinceEpoch()));
+    // Touch the destination so a recorder killed before it opens the file
+    // still leaves a path transcribeAudioFile can read.
+    QFile::remove(m_recordPath);
+    QFile wav(m_recordPath);
+    if (wav.open(QIODevice::WriteOnly))
+        wav.close();
+    m_harmonyOnStop = true;
+    m_transcribeOnStop = false;
+    m_pwRecordBin = bin;
+    if (desktopAudio) {
+        m_awaitingSink = true;
+        m_recordLocker = std::make_shared<QEventLoopLocker>();
+        m_pactl.start(QStringLiteral("pactl"), {QStringLiteral("get-default-sink")});
+        return;
+    }
+    spawnPwRecord(bin, {});
+}
+
+void Backend::spawnPwRecord(const QString &bin, const QString &target) {
+    if (m_recording)
+        return;
+    QStringList args{QStringLiteral("--rate"), QStringLiteral("22050"), QStringLiteral("--channels"),
+                     QStringLiteral("1")};
+    if (!target.isEmpty())
+        args << QStringLiteral("--target") << target;
+    args << m_recordPath;
+    m_recordLocker = std::make_shared<QEventLoopLocker>();
+    m_recording = true;
+    m_recordingSeconds = 0;
+    m_recordTick.start();
+    emit recordingChanged();
+    m_pwRecord.start(bin, args);
+}
+
+void Backend::stopRecordProcess() {
+    if (m_pwRecord.state() == QProcess::NotRunning)
+        return;
+    const qint64 pid = m_pwRecord.processId();
+    if (pid > 0)
+        ::kill(static_cast<pid_t>(pid), SIGINT);
+    const int generation = ++m_recordGeneration;
+    QTimer::singleShot(400, this, [this, generation] {
+        if (generation != m_recordGeneration)
+            return;
+        if (m_pwRecord.state() != QProcess::NotRunning)
+            m_pwRecord.terminate();
+        QTimer::singleShot(400, this, [this, generation] {
+            if (generation != m_recordGeneration)
+                return;
+            if (m_pwRecord.state() != QProcess::NotRunning)
+                m_pwRecord.kill();
+        });
+    });
+}
+
+void Backend::stopRecordingAndTranscribe(bool addHarmony) {
+    if (!m_recording)
+        return;
+    m_harmonyOnStop = addHarmony;
+    m_transcribeOnStop = true;
+    stopRecordProcess();
+}
+
+void Backend::cancelRecording() {
+    m_transcribeOnStop = false;
+    m_awaitingSink = false;
+    if (m_pactl.state() != QProcess::NotRunning)
+        m_pactl.kill();
+    if (!m_recording) {
+        m_recordLocker.reset();
+        return;
+    }
+    stopRecordProcess();
+}
+
+void Backend::onPwRecordFinished(int code, QProcess::ExitStatus status) {
+    Q_UNUSED(code);
+    Q_UNUSED(status);
+    if (!m_recording)
+        return;
+    const bool transcribe = m_transcribeOnStop;
+    const bool harmony = m_harmonyOnStop;
+    const QString wav = m_recordPath;
+    m_recording = false;
+    m_recordTick.stop();
+    m_transcribeOnStop = false;
+    ++m_recordGeneration;
+    m_recordLocker.reset();
+    emit recordingChanged();
+    if (transcribe)
+        transcribeAudioFile(wav, true, harmony);
+    else if (!wav.isEmpty())
+        QFile::remove(wav);
+}
+
+void Backend::onPwRecordError(QProcess::ProcessError error) {
+    if (error != QProcess::FailedToStart)
+        return;
+    m_recording = false;
+    m_recordTick.stop();
+    m_recordLocker.reset();
+    m_portalError = tr("Could not start pw-record.");
+    emit recordingChanged();
+    emit statusChanged();
+}
+
+void Backend::clearHarmonyInfo() {
+    if (!m_hasHarmonyInfo && m_detectedKey.isEmpty() && m_recommendedChords.isEmpty())
+        return;
+    m_detectedKey.clear();
+    m_detectedBpm = 0;
+    m_detectedScale.clear();
+    m_recommendedChords.clear();
+    m_hasHarmonyInfo = false;
+    emit harmonyChanged();
+}
+
 bool Backend::loadMidiFile(const QString &path) {
     m_portalError.clear();
     QFile file(path);
@@ -793,6 +1149,11 @@ void Backend::retranslate() {
     emit drillChanged();
     emit statusChanged();
     emit midiChanged();
+    if (m_transcribing)
+        m_transcribeStatus = tr("Transcribing…");
+    emit transcribingChanged();
+    emit recordingChanged();
+    emit harmonyChanged();
 }
 
 void Backend::loadSong(const MidiSong &song) {

@@ -110,6 +110,59 @@ Item {
             }
         }
 
+        Rectangle {
+            id: harmonyStrip
+            objectName: "harmonyStrip"
+            visible: backend.hasHarmonyInfo
+            Layout.fillWidth: true
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            implicitHeight: 28
+            radius: Math.min(4, theme.radius)
+            color: theme.colors.selection
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 4
+                spacing: 4
+
+                Label {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    font.pixelSize: 12
+                    text: {
+                        const key = backend.detectedKey
+                        const bpm = translator.language.length >= 0
+                                    ? Number(backend.detectedBpm).toLocaleString(Qt.locale(), "f",
+                                                                                backend.detectedBpm % 1 ? 1 : 0)
+                                    : ""
+                        const list = backend.recommendedChords
+                        const names = []
+                        for (let i = 0; i < list.length; ++i)
+                            names.push(list[i].chord)
+                        if (names.length > 0)
+                            return qsTr("Key: %1 · %2 BPM · Chords: %3").arg(key).arg(bpm).arg(names.join(" | "))
+                        return qsTr("Key: %1 · %2 BPM").arg(key).arg(bpm)
+                    }
+                }
+                Item {
+                    objectName: "harmonyDismiss"
+                    Layout.preferredWidth: 22
+                    Layout.preferredHeight: 22
+                    Label {
+                        anchors.centerIn: parent
+                        text: "×"
+                        font.pixelSize: 16
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: backend.clearHarmonyInfo()
+                    }
+                }
+            }
+        }
+
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
