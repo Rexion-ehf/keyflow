@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Keyflow
+Name[da]=Keyflow
+Comment=Learn piano with falling notes and a USB-MIDI keyboard
+Comment[da]=Lær klaver med faldende noder og et USB-MIDI-keyboard
+Exec=keyflow %f
+Icon=keyflow
+Terminal=false
+Categories=AudioVideo;Music;Education;
+MimeType=audio/midi;audio/x-midi;
+StartupWMClass=keyflow

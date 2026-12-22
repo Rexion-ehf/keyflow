@@ -1,0 +1,170 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Item {
+    id: page
+    objectName: "playView"
+
+    function shown(n) {
+        return translator.language.length >= 0 ? Number(n).toLocaleString(Qt.locale(), "f", 0) : ""
+    }
+
+    component PedalPill: Rectangle {
+        id: pill
+        property string label
+        property bool lit: false
+        property string detail: ""
+        implicitWidth: pillLabel.implicitWidth + 16
+        implicitHeight: 24
+        radius: height / 2
+        color: lit ? theme.colors.selection : "transparent"
+        border.width: 1
+        border.color: lit ? theme.accent : theme.colors.selection
+
+        Label {
+            id: pillLabel
+            anchors.centerIn: parent
+            text: pill.detail.length > 0 ? pill.label + " " + pill.detail : pill.label
+            font.pixelSize: 12
+            color: pill.lit ? theme.colors.cyan : theme.colors.muted
+        }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 4
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            spacing: 10
+
+            AccentButton {
+                objectName: "playButton"
+                text: backend.playing ? qsTr("Pause") : qsTr("Play")
+                highlighted: true
+                onClicked: backend.togglePlaying()
+            }
+            AccentButton {
+                text: qsTr("Restart")
+                onClicked: backend.restart()
+            }
+            AccentButton {
+                objectName: "demoButton"
+                text: qsTr("Demo")
+                highlighted: backend.demoMode
+                onClicked: backend.toggleDemoMode()
+            }
+            Label { text: qsTr("Hits") + " " + page.shown(backend.hits); font.pixelSize: 13 }
+            Label { text: qsTr("Wrong") + " " + page.shown(backend.wrongCount); font.pixelSize: 13 }
+            Label { text: qsTr("Streak") + " " + page.shown(backend.streak); font.pixelSize: 13 }
+            Label {
+                text: qsTr("Accuracy") + " " + qsTr("%1%").arg(page.shown(Math.round(backend.accuracyPercent)))
+                font.pixelSize: 13
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+                Layout.minimumWidth: 72
+            }
+            Label {
+                objectName: "noteCount"
+                text: backend.activeNoteCount === backend.rawNoteCount
+                      ? qsTr("%1 notes").arg(page.shown(backend.activeNoteCount))
+                      : qsTr("%1 / %2 notes").arg(page.shown(backend.activeNoteCount)).arg(page.shown(backend.rawNoteCount))
+                font.pixelSize: 13
+                color: theme.colors.muted
+            }
+            PedalPill {
+                objectName: "softPill"
+                label: qsTr("Soft")
+                lit: backend.softDown
+            }
+            PedalPill {
+                objectName: "sostPill"
+                label: qsTr("Sost")
+                lit: backend.sostenutoDown
+            }
+            PedalPill {
+                objectName: "sustainPill"
+                label: qsTr("Sustain")
+                lit: backend.sustainDown
+                detail: backend.sustainValue > 0 && backend.sustainValue < 127
+                        ? qsTr("%1%").arg(page.shown(Math.round(backend.sustainValue * 100 / 127)))
+                        : ""
+            }
+            Rectangle {
+                visible: backend.waitingForKeys
+                implicitWidth: waitLabel.implicitWidth + 16
+                implicitHeight: waitLabel.implicitHeight + 8
+                radius: height / 2
+                color: theme.colors.selection
+                border.color: theme.accent
+                border.width: 1
+                Label {
+                    id: waitLabel
+                    anchors.centerIn: parent
+                    text: qsTr("Waiting for: %1").arg(backend.waitingLabel)
+                    font.pixelSize: 13
+                }
+            }
+        }
+
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            NoteHighway {
+                anchors.fill: parent
+                LayoutMirroring.enabled: false
+            }
+
+            Item {
+                z: 2
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: parent.top
+                anchors.topMargin: 10
+                width: banner.implicitWidth
+                height: banner.visible ? banner.implicitHeight : 0
+
+                Rectangle {
+                    id: banner
+                    visible: backend.lastFeedback.length > 0
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.top: parent.top
+                    implicitWidth: Math.max(feedbackTitle.implicitWidth, feedbackDetail.implicitWidth) + 28
+                    implicitHeight: feedbackTitle.implicitHeight + (feedbackDetail.visible ? feedbackDetail.implicitHeight + 2 : 0) + 14
+                    radius: theme.radius
+                    color: {
+                        if (backend.lastFeedbackKind === "good")
+                            return theme.colors.green
+                        if (backend.lastFeedbackKind === "warn")
+                            return theme.colors.orange
+                        return theme.colors.red
+                    }
+                    readonly property color ink: (0.299 * color.r + 0.587 * color.g + 0.114 * color.b) > 0.6 ? "#1a1a1e" : "#f7f7f8"
+
+                    Label {
+                        id: feedbackTitle
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.top: parent.top
+                        anchors.topMargin: 7
+                        text: backend.lastFeedback
+                        font.pixelSize: 22
+                        font.bold: true
+                        color: banner.ink
+                    }
+                    Label {
+                        id: feedbackDetail
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.top: feedbackTitle.bottom
+                        visible: text.length > 0
+                        text: backend.lastFeedbackDetail
+                        font.pixelSize: 13
+                        color: banner.ink
+                    }
+                }
+            }
+        }
+    }
+}

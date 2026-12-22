@@ -1,0 +1,331 @@
+#pragma once
+
+#include <QElapsedTimer>
+#include <QKeyEvent>
+#include <QObject>
+#include <QTimer>
+#include <QVariantList>
+#include <QVector>
+
+#include "filepicker.h"
+#include "midiengine.h"
+#include "midifile.h"
+
+// Practice state: falling notes, wait-for-keys, the four drills, and the MIDI log.
+// Displayed values are properties. QML never calls a getter to read what it shows.
+class Backend : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(int view READ view WRITE setView NOTIFY viewChanged)
+    Q_PROPERTY(QStringList songTitles READ songTitles NOTIFY songsChanged)
+    Q_PROPERTY(int songIndex READ songIndex WRITE setSongIndex NOTIFY songsChanged)
+    Q_PROPERTY(QString songTitle READ songTitle NOTIFY songsChanged)
+    Q_PROPERTY(QVariantList filteredSongs READ filteredSongs NOTIFY songFilterChanged)
+    Q_PROPERTY(QString songFilter READ songFilter WRITE setSongFilter NOTIFY songFilterChanged)
+    Q_PROPERTY(int totalSongCount READ totalSongCount NOTIFY songsChanged)
+    Q_PROPERTY(QString songGroup READ songGroup NOTIFY songsChanged)
+    Q_PROPERTY(double songDuration READ songDuration NOTIFY songsChanged)
+    Q_PROPERTY(int difficulty READ difficulty WRITE setDifficulty NOTIFY difficultyChanged)
+    Q_PROPERTY(int rawNoteCount READ rawNoteCount NOTIFY songsChanged)
+    Q_PROPERTY(int activeNoteCount READ activeNoteCount NOTIFY songsChanged)
+    Q_PROPERTY(bool demoMode READ demoMode WRITE setDemoMode NOTIFY demoModeChanged)
+    Q_PROPERTY(double songTime READ songTime NOTIFY songTimeChanged)
+    Q_PROPERTY(bool playing READ playing WRITE setPlaying NOTIFY playingChanged)
+    Q_PROPERTY(double tempoScale READ tempoScale WRITE setTempoScale NOTIFY tempoScaleChanged)
+    Q_PROPERTY(bool waitMode READ waitMode WRITE setWaitMode NOTIFY waitingChanged)
+    Q_PROPERTY(bool waitingForKeys READ waitingForKeys NOTIFY waitingChanged)
+    Q_PROPERTY(QString waitingLabel READ waitingLabel NOTIFY waitingChanged)
+    Q_PROPERTY(int hits READ hits NOTIFY statsChanged)
+    Q_PROPERTY(int wrongCount READ wrongCount NOTIFY statsChanged)
+    Q_PROPERTY(int streak READ streak NOTIFY statsChanged)
+    Q_PROPERTY(double accuracyPercent READ accuracyPercent NOTIFY statsChanged)
+    Q_PROPERTY(QString lastFeedback READ lastFeedback NOTIFY feedbackChanged)
+    Q_PROPERTY(QString lastFeedbackKind READ lastFeedbackKind NOTIFY feedbackChanged)
+    Q_PROPERTY(QString lastFeedbackDetail READ lastFeedbackDetail NOTIFY feedbackChanged)
+    Q_PROPERTY(QVariantList flashNotes READ flashNotes NOTIFY feedbackChanged)
+    Q_PROPERTY(QString flashKind READ flashKind NOTIFY feedbackChanged)
+    Q_PROPERTY(QVariantList pressedNotes READ pressedNotes NOTIFY pressedNotesChanged)
+    Q_PROPERTY(QVariantList previewNotes READ previewNotes NOTIFY previewChanged)
+    Q_PROPERTY(QVariantList activeNotes READ activeNotes NOTIFY activeNotesChanged)
+    Q_PROPERTY(QVariantList targetNotes READ targetNotes NOTIFY targetNotesChanged)
+    Q_PROPERTY(bool softDown READ softDown NOTIFY pedalsChanged)
+    Q_PROPERTY(bool sostenutoDown READ sostenutoDown NOTIFY pedalsChanged)
+    Q_PROPERTY(int sustainValue READ sustainValue NOTIFY pedalsChanged)
+    Q_PROPERTY(bool sustainDown READ sustainDown NOTIFY sustainChanged)
+    Q_PROPERTY(int keyboardRange READ keyboardRange WRITE setKeyboardRange NOTIFY keyboardRangeChanged)
+    Q_PROPERTY(int rangeStart READ rangeStart NOTIFY keyboardRangeChanged)
+    Q_PROPERTY(int rangeEnd READ rangeEnd NOTIFY keyboardRangeChanged)
+    Q_PROPERTY(QString drillMode READ drillMode WRITE setDrillMode NOTIFY drillChanged)
+    Q_PROPERTY(QString drillTitle READ drillTitle NOTIFY drillChanged)
+    Q_PROPERTY(QString drillPrompt READ drillPrompt NOTIFY drillChanged)
+    Q_PROPERTY(QString drillHint READ drillHint NOTIFY drillChanged)
+    Q_PROPERTY(QString drillStatus READ drillStatus NOTIFY drillChanged)
+    Q_PROPERTY(QString drillStatusKind READ drillStatusKind NOTIFY drillChanged)
+    Q_PROPERTY(QVariantList drillTargetNotes READ drillTargetNotes NOTIFY drillChanged)
+    Q_PROPERTY(QVariantList drillRemainingNotes READ drillRemainingNotes NOTIFY drillChanged)
+    Q_PROPERTY(QVariantList drillStaffNotes READ drillStaffNotes NOTIFY drillChanged)
+    Q_PROPERTY(QString drillClef READ drillClef NOTIFY drillChanged)
+    Q_PROPERTY(bool drillShowHints READ drillShowHints WRITE setDrillShowHints NOTIFY drillChanged)
+    Q_PROPERTY(bool drillSolved READ drillSolved NOTIFY drillChanged)
+    Q_PROPERTY(int drillStreak READ drillStreak NOTIFY drillChanged)
+    Q_PROPERTY(int drillSolvedCount READ drillSolvedCount NOTIFY drillChanged)
+    Q_PROPERTY(double drillAvgMs READ drillAvgMs NOTIFY drillChanged)
+    Q_PROPERTY(bool connected READ connected NOTIFY midiChanged)
+    Q_PROPERTY(QString deviceName READ deviceName NOTIFY midiChanged)
+    Q_PROPERTY(QStringList availableDevices READ availableDevices NOTIFY midiChanged)
+    Q_PROPERTY(int deviceIndex READ deviceIndex WRITE setDeviceIndex NOTIFY midiChanged)
+    Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY midiChanged)
+    Q_PROPERTY(QString loadError READ loadError NOTIFY statusChanged)
+    Q_PROPERTY(QString actionMessage READ actionMessage NOTIFY statusChanged)
+    Q_PROPERTY(QVariantList midiLog READ midiLog NOTIFY logChanged)
+    Q_PROPERTY(bool computerKeys READ computerKeys WRITE setComputerKeys NOTIFY computerKeysChanged)
+    Q_PROPERTY(bool captureComputerKeys READ captureComputerKeys WRITE setCaptureComputerKeys NOTIFY captureChanged)
+
+public:
+    explicit Backend(FilePicker *picker = nullptr, QObject *parent = nullptr);
+    ~Backend() override;
+
+    int view() const { return m_view; }
+    void setView(int view);
+    QStringList songTitles() const;
+    int songIndex() const { return m_songIndex; }
+    void setSongIndex(int index);
+    QString songTitle() const;
+    QVariantList filteredSongs() const;
+    QString songFilter() const { return m_songFilter; }
+    void setSongFilter(const QString &filter);
+    int totalSongCount() const { return m_entries.size(); }
+    QString songGroup() const;
+    double songDuration() const { return m_durationMs; }
+    int difficulty() const { return m_difficulty; }
+    void setDifficulty(int difficulty);
+    int rawNoteCount() const { return m_rawSong.notes.size(); }
+    int activeNoteCount() const { return m_song.notes.size(); }
+    bool demoMode() const { return m_demoMode; }
+    void setDemoMode(bool on);
+    double songTime() const { return m_songTime; }
+    bool playing() const { return m_playing; }
+    void setPlaying(bool on);
+    double tempoScale() const { return m_tempoScale; }
+    void setTempoScale(double scale);
+    bool waitMode() const { return m_waitMode; }
+    void setWaitMode(bool on);
+    bool waitingForKeys() const { return m_waiting; }
+    QString waitingLabel() const { return m_waitingLabel; }
+    int hits() const { return m_hits; }
+    int wrongCount() const { return m_wrong; }
+    int streak() const { return m_streak; }
+    double accuracyPercent() const;
+    QString lastFeedback() const;
+    QString lastFeedbackKind() const;
+    QString lastFeedbackDetail() const;
+    QVariantList flashNotes() const;
+    QString flashKind() const { return m_flashKind; }
+    QVariantList pressedNotes() const;
+    QVariantList previewNotes() const;
+    QVariantList activeNotes() const;
+    QVariantList targetNotes() const;
+    bool softDown() const { return m_softValue >= 64; }
+    bool sostenutoDown() const { return m_sostenutoValue >= 64; }
+    int sustainValue() const { return m_sustainValue; }
+    bool sustainDown() const { return m_sustainValue >= 64; }
+    int keyboardRange() const { return m_range; }
+    void setKeyboardRange(int range);
+    int rangeStart() const;
+    int rangeEnd() const;
+    QString drillMode() const { return m_drillMode; }
+    void setDrillMode(const QString &mode);
+    QString drillTitle() const;
+    QString drillPrompt() const;
+    QString drillHint() const;
+    QString drillStatus() const;
+    QString drillStatusKind() const;
+    QVariantList drillTargetNotes() const;
+    QVariantList drillRemainingNotes() const;
+    QVariantList drillStaffNotes() const;
+    QString drillClef() const;
+    bool drillShowHints() const { return m_showHints; }
+    void setDrillShowHints(bool on);
+    bool drillSolved() const { return m_drillSolved; }
+    int drillStreak() const { return m_drillStreak; }
+    int drillSolvedCount() const { return m_solvedCount; }
+    double drillAvgMs() const;
+    bool connected() const { return m_midi.connected(); }
+    QString deviceName() const { return m_midi.deviceName(); }
+    QStringList availableDevices() const { return m_midi.availableDevices(); }
+    int deviceIndex() const { return m_midi.deviceIndex(); }
+    void setDeviceIndex(int index) { m_midi.setDeviceIndex(index); }
+    QString statusMessage() const { return m_midi.statusMessage(); }
+    QString loadError() const;
+    QString actionMessage() const;
+    QVariantList midiLog() const { return m_log; }
+    bool computerKeys() const { return m_computerKeys; }
+    void setComputerKeys(bool on);
+    bool captureComputerKeys() const { return m_captureKeys; }
+    void setCaptureComputerKeys(bool on);
+
+    Q_INVOKABLE void togglePlaying();
+    Q_INVOKABLE void restart();
+    Q_INVOKABLE void toggleWaitMode();
+    Q_INVOKABLE void toggleDemoMode();
+    Q_INVOKABLE void openMidi();
+    Q_INVOKABLE bool loadMidiFile(const QString &path);
+    Q_INVOKABLE void sendTestChord();
+    Q_INVOKABLE void simulateNoteOn(int midi);
+    Q_INVOKABLE void simulateNoteOff(int midi);
+    Q_INVOKABLE void simulatePedal(int cc, int value);
+    Q_INVOKABLE void nextDrill();
+    Q_INVOKABLE void hearDrill();
+    void retranslate();
+
+    // Deterministic clocks for tests. Musical time is the song's own milliseconds.
+    void loadSong(const MidiSong &song);
+    void advanceBy(double musicalMs);
+    void clockTick(double realMs);
+
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+signals:
+    void viewChanged();
+    void songsChanged();
+    void songFilterChanged();
+    void difficultyChanged();
+    void songTimeChanged();
+    void demoModeChanged();
+    void playingChanged();
+    void tempoScaleChanged();
+    void waitingChanged();
+    void statsChanged();
+    void feedbackChanged();
+    void pressedNotesChanged();
+    void previewChanged();
+    void activeNotesChanged();
+    void targetNotesChanged();
+    void sustainChanged();
+    void pedalsChanged();
+    void keyboardRangeChanged();
+    void drillChanged();
+    void midiChanged();
+    void statusChanged();
+    void logChanged();
+    void computerKeysChanged();
+    void captureChanged();
+
+private:
+    enum class Mark { None, Perfect, Good, Early, Late, Miss, Wrong };
+    enum class Action { None, SentChord, NoKeyboard };
+
+    struct PlayNote {
+        int midi = 0;
+        double startMs = 0;
+        double durationMs = 0;
+        bool rightHand = true;
+        int state = 0;
+        int id = 0;
+    };
+    struct Entry {
+        MidiSong song;
+        int builtIn = -1;
+        QString group;
+        QString path;
+        bool loaded = false;
+    };
+
+    void scanLibrary();
+    void scanDirectory(const QString &directory);
+    void ensureLoaded(int index);
+    void adopt(const MidiSong &song, int builtIn, const QString &group = {});
+    void autoplayDemo();
+    void silenceDemo();
+    QString groupFor(const Entry &entry) const;
+    void applySong();
+    void onTick();
+    void ingest(int midi, int velocity, bool on, const QString &sourceKey, const QString &sourceName);
+    void judgePlay(int midi);
+    void judgeMisses();
+    void judgeDrill(int midi);
+    void score(Mark mark);
+    void showMark(Mark mark, int midi);
+    void refreshWaiting();
+    void updateTargets();
+    double nextGate() const;
+    QVector<int> expectedMidis() const;
+    void failDrill();
+    void solveDrill();
+    void logEvent(const QString &sourceKey, const QString &sourceName, const QString &kind, int midi, int velocity,
+                  const QString &label = {});
+    void applyPedal(int cc, int value, const QString &sourceKey, const QString &sourceName);
+    QString titleFor(const Entry &entry) const;
+    QString describe(MidiError error) const;
+    QString chordName(int id) const;
+    QString scaleName(int id) const;
+    QString intervalName(int id) const;
+    QVector<int> chordPitches(int id) const;
+    QVector<int> scalePitches(int id) const;
+
+    FilePicker *m_picker;
+    MidiEngine m_midi;
+    QTimer m_timer;
+    QTimer m_flashTimer;
+    QElapsedTimer m_clock;
+    QElapsedTimer m_drillClock;
+
+    int m_view = 0;
+    QVector<Entry> m_entries;
+    int m_songIndex = 0;
+    QString m_songFilter;
+    MidiSong m_rawSong;
+    MidiSong m_song;
+    int m_difficulty = 3;
+    bool m_demoMode = false;
+    int m_demoGeneration = 0;
+    QVector<int> m_demoSounding;
+    QVector<PlayNote> m_notes;
+    int m_nextId = 1;
+    double m_songTime = 0;
+    double m_durationMs = 0;
+    bool m_playing = false;
+    double m_tempoScale = 1;
+    bool m_waitMode = true;
+    bool m_waiting = false;
+    QString m_waitingLabel;
+    int m_hits = 0;
+    int m_wrong = 0;
+    int m_streak = 0;
+    Mark m_mark = Mark::None;
+    int m_playedMidi = -1;
+    QVector<int> m_expected;
+    QString m_flashKind;
+    QVector<int> m_flash;
+    QVector<int> m_pressed;
+    QVector<int> m_preview;
+    QVector<int> m_targets;
+    int m_sustainValue = 0;
+    int m_softValue = 0;
+    int m_sostenutoValue = 0;
+    int m_range = 1;
+    QVariantList m_log;
+
+    QString m_drillMode = QStringLiteral("notes");
+    QVector<int> m_sequence;
+    QVector<int> m_remaining;
+    int m_step = 0;
+    int m_chordId = -1;
+    int m_scaleId = -1;
+    int m_intervalId = -1;
+    int m_root = 60;
+    bool m_showHints = true;
+    bool m_drillSolved = false;
+    bool m_drillFailed = false;
+    int m_drillStreak = 0;
+    int m_solvedCount = 0;
+    double m_solveMsTotal = 0;
+    int m_hearGeneration = 0;
+
+    bool m_readFailed = false;
+    MidiError m_parseError = MidiError::Ok;
+    QString m_loadPath;
+    QString m_portalError;
+    Action m_action = Action::None;
+    bool m_computerKeys = false;
+    bool m_captureKeys = false;
+};
