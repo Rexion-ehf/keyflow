@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/keyflow-logo.svg" alt="Keyflow" width="240">
+</p>
+
 # Keyflow
 
 ![Keyflow practicing Ode to Joy, waiting for C3 and E4](screenshots/keyflow.png)
