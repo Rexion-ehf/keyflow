@@ -35,6 +35,7 @@ static void printHelp() {
         "  --hands both|left|right\n"
         "                    In demo mode, play both hands or only one hand\n"
         "  --split N         Hand split MIDI note when the file has one piano track\n"
+        "  --train-loop      Start Train with Loop on, so the same drill repeats\n"
         "  --help            Show this help\n";
     fwrite(text.constData(), 1, size_t(text.size()), stdout);
 }
@@ -77,6 +78,7 @@ int main(int argc, char *argv[]) {
     bool startupDemo = false;
     bool startupBand = false;
     bool startupDrumsPc = false;
+    bool startupTrainLoop = false;
     QString startupHands;
     int startupVolume = -1;
     int startupSplit = -1;
@@ -92,6 +94,8 @@ int main(int argc, char *argv[]) {
             startupBand = true;
         } else if (arg == QLatin1String("--drums-pc")) {
             startupDrumsPc = true;
+        } else if (arg == QLatin1String("--train-loop")) {
+            startupTrainLoop = true;
         } else if (arg == QLatin1String("--volume") && i + 1 < arguments.size()) {
             startupVolume = arguments.at(++i).toInt();
         } else if (arg == QLatin1String("--hands") && i + 1 < arguments.size()) {
@@ -114,6 +118,10 @@ int main(int argc, char *argv[]) {
         backend.setBandMode(true);
     if (startupDrumsPc)
         backend.setDrumsToPc(true);
+    if (startupTrainLoop) {
+        backend.setView(1);
+        backend.setDrillLoop(true);
+    }
     if (startupVolume >= 0)
         backend.setPlaybackVolume(startupVolume);
     if (startupSplit >= 0)

@@ -43,6 +43,8 @@ General MIDI programs map to those tones in `src/casiotone.cpp` (`kGmToCasio`). 
 
 The built-in PC synth still has one piano voice. Band-mode accompaniment on the speakers is that same piano sound. Only the Casio receives the per-part tones.
 
+In Train, Loop (`L` while the Train view is open) repeats the same note, chord, scale, or interval instead of waiting for Next. A looped scale runs up and back down. Set, with Loop on, cycles a handful of items of the current exercise. The Train panel shows the repetition count and accuracy for the current loop. Staff colours and fingering hints stay on during the loop.
+
 In Train, each staff note turns green and glows while that correct key is held, and a chord note stays green after it has been accepted. A wrong key turns the staff red. The Hints switch also shows piano fingering: 1 is the thumb and 5 is the pinky, with L or R for the hand, on the staff and on the on-screen keys, plus where the thumb goes. Train chords use RH 1-3-5 (LH 5-3-1), and the four train scales use the usual thumb-under fingerings. Song practice uses a finger written in a MIDI lyric or text event when the file has one (`1`–`5`, or `R3` / `L2`). Otherwise Keyflow guesses a fingering from the hand and the previous note. That guess is a practice aid, not an edition: it does not know the printed fingering, and busy chords or leaps can be wrong.
 
 ```
@@ -51,6 +53,7 @@ keyflow --tone organ
 keyflow --band --demo song.mid
 keyflow --playlist Christmas --demo --band
 keyflow --demo --hands left --volume 50 song.mid
+keyflow --train-loop
 ```
 
 ## Shortcuts
@@ -71,6 +74,7 @@ keyflow --demo --hands left --volume 50 song.mid
 | B | Toggle band mode |
 | M | Cycle demo hands |
 | - = | Playback volume down or up |
+| L | Toggle playlist loop, or train loop in Train |
 | H | Hum or sing to MIDI |
 | ? | Show or hide the shortcuts |
 | Q | Quit |

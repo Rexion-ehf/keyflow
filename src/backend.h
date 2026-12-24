@@ -86,6 +86,11 @@ class Backend : public QObject {
     Q_PROPERTY(int drillStreak READ drillStreak NOTIFY drillChanged)
     Q_PROPERTY(int drillSolvedCount READ drillSolvedCount NOTIFY drillChanged)
     Q_PROPERTY(double drillAvgMs READ drillAvgMs NOTIFY drillChanged)
+    Q_PROPERTY(bool drillLoop READ drillLoop WRITE setDrillLoop NOTIFY drillChanged)
+    Q_PROPERTY(bool drillLoopSet READ drillLoopSet WRITE setDrillLoopSet NOTIFY drillChanged)
+    Q_PROPERTY(int drillLoopCount READ drillLoopCount NOTIFY drillChanged)
+    Q_PROPERTY(double drillLoopAccuracy READ drillLoopAccuracy NOTIFY drillChanged)
+    Q_PROPERTY(QString drillLoopLabel READ drillLoopLabel NOTIFY drillChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY midiChanged)
     Q_PROPERTY(int outputMode READ outputMode WRITE setOutputMode NOTIFY outputModeChanged)
     Q_PROPERTY(bool pcAudioActive READ pcAudioActive NOTIFY outputModeChanged)
@@ -205,6 +210,13 @@ public:
     int drillStreak() const { return m_drillStreak; }
     int drillSolvedCount() const { return m_solvedCount; }
     double drillAvgMs() const;
+    bool drillLoop() const { return m_drillLoop; }
+    void setDrillLoop(bool on);
+    bool drillLoopSet() const { return m_drillLoopSet; }
+    void setDrillLoopSet(bool on);
+    int drillLoopCount() const { return m_drillLoopCount; }
+    double drillLoopAccuracy() const;
+    QString drillLoopLabel() const;
     bool connected() const { return m_midi.connected(); }
     int outputMode() const { return int(m_outputMode); }
     void setOutputMode(int mode);
@@ -257,6 +269,7 @@ public:
     Q_INVOKABLE void nextTrack();
     Q_INVOKABLE void previousTrack();
     Q_INVOKABLE void toggleLoop();
+    Q_INVOKABLE void toggleDrillLoop();
     Q_INVOKABLE void toggleShuffle();
     Q_INVOKABLE bool startPlaylistByName(const QString &query, bool autoDemoPlay = true);
     Q_INVOKABLE void toggleWaitMode();
@@ -384,6 +397,10 @@ private:
     QVector<int> expectedMidis() const;
     void failDrill();
     void solveDrill();
+    void restartLoopedDrill();
+    void rebuildDrillSet();
+    void loadDrillSetItem(int index);
+    QVector<int> scaleWithReturn(const QVector<int> &up) const;
     void logEvent(const QString &sourceKey, const QString &sourceName, const QString &kind, int midi, int velocity,
                   const QString &label = {});
     void applyPedal(int cc, int value, const QString &sourceKey, const QString &sourceName);
@@ -515,6 +532,13 @@ private:
     int m_solvedCount = 0;
     double m_solveMsTotal = 0;
     int m_hearGeneration = 0;
+    bool m_drillLoop = false;
+    bool m_drillLoopSet = false;
+    int m_drillLoopCount = 0;
+    int m_drillLoopMisses = 0;
+    int m_drillSetIndex = 0;
+    QVector<QVector<int>> m_drillSet;
+    QVector<int> m_drillSetIds;
 
     bool m_readFailed = false;
     MidiError m_parseError = MidiError::Ok;

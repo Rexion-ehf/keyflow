@@ -166,7 +166,7 @@ ApplicationWindow {
         sequence: "L"
         context: Qt.WindowShortcut
         enabled: !win.chromeOpen && !backend.computerKeys
-        onActivated: backend.toggleLoop()
+        onActivated: backend.view === 1 ? backend.toggleDrillLoop() : backend.toggleLoop()
     }
 
     Item {
@@ -244,7 +244,7 @@ ApplicationWindow {
                     { keys: "-  =", action: qsTr("Playback volume down or up") },
                     { keys: "H", action: qsTr("Hum or sing to MIDI") },
                     { keys: "[  ]", action: qsTr("Previous track") + " / " + qsTr("Next track") },
-                    { keys: "L", action: qsTr("Toggle playlist loop") },
+                    { keys: "L", action: qsTr("Toggle playlist loop") + " / " + qsTr("Toggle train loop") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") },
                     { keys: "A S D F G H J K L ;", action: qsTr("White keys from C4, when PC keys are on") },

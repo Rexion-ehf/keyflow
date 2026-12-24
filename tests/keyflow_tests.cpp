@@ -2114,6 +2114,46 @@ private slots:
         QCOMPARE(song.notes.at(0).finger, 4);
         QVERIFY(song.notes.at(0).fingerFromFile);
     }
+
+    void trainLoopRepeatsTheSameDrill() {
+        Backend backend;
+        backend.setView(1);
+        backend.setDrillMode(QStringLiteral("chords"));
+        const QString prompt = backend.drillPrompt();
+        const QVariantList chord = backend.drillTargetNotes();
+        backend.setDrillLoop(true);
+        QVERIFY(backend.drillLoop());
+        for (int i = chord.size() - 1; i >= 0; --i) {
+            backend.simulateNoteOn(chord.at(i).toInt());
+            backend.simulateNoteOff(chord.at(i).toInt());
+        }
+        QVERIFY(!backend.drillSolved());
+        QCOMPARE(backend.drillPrompt(), prompt);
+        QCOMPARE(backend.drillLoopCount(), 1);
+        QVERIFY(backend.drillLoopLabel().contains(QStringLiteral("Loop")));
+        QVERIFY(!backend.fingerHints().isEmpty());
+        QCOMPARE(backend.drillStaffMarks().at(0).toMap().value(QStringLiteral("state")).toString(),
+                 QStringLiteral("pending"));
+
+        backend.setDrillMode(QStringLiteral("scales"));
+        backend.setDrillLoop(true);
+        const QVariantList scale = backend.drillTargetNotes();
+        QVERIFY(scale.size() >= 13);
+        QCOMPARE(scale.first().toInt(), scale.last().toInt());
+        QVERIFY(backend.fingerHints().size() == scale.size());
+
+        backend.setDrillLoopSet(true);
+        QVERIFY(backend.drillLoopSet());
+        const QString first = backend.drillPrompt();
+        const QVariantList item = backend.drillTargetNotes();
+        for (const QVariant &step : item) {
+            backend.simulateNoteOn(step.toInt());
+            backend.simulateNoteOff(step.toInt());
+        }
+        QVERIFY(backend.drillPrompt() != first || backend.drillLoopCount() >= 1);
+        backend.setDrillLoop(false);
+        QVERIFY(!backend.drillLoop());
+    }
 };
 
 QTEST_MAIN(KeyflowTests)

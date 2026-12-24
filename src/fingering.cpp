@@ -69,7 +69,15 @@ QVector<FingerHint> scaleFingering(int scaleId, const QVector<int> &pitches) {
     }
     QVector<FingerHint> hints;
     for (int i = 0; i < pitches.size(); ++i) {
-        const int finger = i < count ? fingers[i] : 0;
+        int finger = 0;
+        if (i < count) {
+            finger = fingers[i];
+        } else if (count > 1) {
+            // Descending return: mirror the ascending fingering, top note once.
+            const int down = i - count;
+            const int mirror = count - 2 - down;
+            finger = mirror >= 0 ? fingers[mirror] : fingers[0];
+        }
         hints.append(makeHint(pitches.at(i), finger, true));
     }
     return hints;

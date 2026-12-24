@@ -433,6 +433,10 @@ void Backend::toggleLoop() {
     setLoopEnabled(!m_loopEnabled);
 }
 
+void Backend::toggleDrillLoop() {
+    setDrillLoop(!m_drillLoop);
+}
+
 void Backend::toggleShuffle() {
     setShuffleEnabled(!m_shuffleEnabled);
 }
@@ -1820,6 +1824,136 @@ void Backend::simulatePedal(int cc, int value) {
     applyPedal(cc, value, QStringLiteral("computer"), {});
 }
 
+QVector<int> Backend::scaleWithReturn(const QVector<int> &up) const {
+    QVector<int> both = up;
+    for (int i = up.size() - 2; i >= 0; --i)
+        both.append(up.at(i));
+    return both;
+}
+
+void Backend::setDrillLoop(bool on) {
+    if (m_drillLoop == on)
+        return;
+    m_drillLoop = on;
+    m_drillLoopCount = 0;
+    m_drillLoopMisses = 0;
+    if (m_drillLoop && m_drillMode == QLatin1String("scales") && !m_sequence.isEmpty()) {
+        // Rebuild the current scale so a looped scale runs up and back down.
+        const QVector<int> up = scalePitches(m_scaleId);
+        m_sequence = scaleWithReturn(up);
+        m_remaining = m_sequence;
+        m_step = 0;
+        m_drillSolved = false;
+    } else if (!m_drillLoop && m_drillMode == QLatin1String("scales") && m_scaleId >= 0) {
+        m_sequence = scalePitches(m_scaleId);
+        m_remaining = m_sequence;
+        m_step = 0;
+        m_drillSolved = false;
+    }
+    if (m_drillLoop && m_drillLoopSet)
+        rebuildDrillSet();
+    emit drillChanged();
+    emit hintChanged();
+}
+
+void Backend::setDrillLoopSet(bool on) {
+    if (m_drillLoopSet == on)
+        return;
+    m_drillLoopSet = on;
+    m_drillSetIndex = 0;
+    if (m_drillLoopSet)
+        rebuildDrillSet();
+    else
+        m_drillSet.clear();
+    emit drillChanged();
+    emit hintChanged();
+}
+
+double Backend::drillLoopAccuracy() const {
+    const int total = m_drillLoopCount + m_drillLoopMisses;
+    if (total <= 0)
+        return 100;
+    return 100.0 * m_drillLoopCount / total;
+}
+
+QString Backend::drillLoopLabel() const {
+    if (!m_drillLoop)
+        return {};
+    return tr("Loop %1 · %2%").arg(m_drillLoopCount).arg(qRound(drillLoopAccuracy()));
+}
+
+void Backend::rebuildDrillSet() {
+    m_drillSet.clear();
+    m_drillSetIds.clear();
+    m_drillSetIndex = 0;
+    auto *random = QRandomGenerator::global();
+    if (m_drillMode == QLatin1String("chords")) {
+        int id = m_chordId >= 0 ? m_chordId : 0;
+        for (int n = 0; n < 4; ++n) {
+            m_drillSetIds.append(id);
+            m_drillSet.append(chordPitches(id));
+            id = (id + 1 + random->bounded(2)) % 8;
+        }
+    } else if (m_drillMode == QLatin1String("scales")) {
+        for (int id = 0; id < 4; ++id) {
+            QVector<int> notes = scalePitches(id);
+            if (m_drillLoop)
+                notes = scaleWithReturn(notes);
+            m_drillSetIds.append(id);
+            m_drillSet.append(notes);
+        }
+    } else if (m_drillMode == QLatin1String("intervals")) {
+        const int roots[] = {60, 62, 64, 65};
+        const int semis[] = {4, 5, 7, 3};
+        for (int n = 0; n < 4; ++n) {
+            m_drillSetIds.append(n);
+            m_drillSet.append({roots[n], roots[n] + semis[n]});
+        }
+    } else {
+        int note = m_sequence.isEmpty() ? 60 : m_sequence.first();
+        for (int n = 0; n < 4; ++n) {
+            m_drillSetIds.append(note);
+            m_drillSet.append({note});
+            note = 60 + ((note - 60 + 2) % 12);
+        }
+    }
+    if (!m_drillSet.isEmpty())
+        loadDrillSetItem(0);
+}
+
+void Backend::loadDrillSetItem(int index) {
+    if (m_drillSet.isEmpty())
+        return;
+    m_drillSetIndex = index % m_drillSet.size();
+    m_sequence = m_drillSet.at(m_drillSetIndex);
+    m_remaining = m_sequence;
+    m_step = 0;
+    m_drillSolved = false;
+    m_drillFailed = false;
+    if (m_drillMode == QLatin1String("chords"))
+        m_chordId = m_drillSetIds.value(m_drillSetIndex, m_chordId);
+    else if (m_drillMode == QLatin1String("scales"))
+        m_scaleId = m_drillSetIds.value(m_drillSetIndex, m_scaleId);
+    else if (m_drillMode == QLatin1String("intervals") && m_sequence.size() == 2)
+        m_root = m_sequence.first();
+    m_drillClock.restart();
+}
+
+void Backend::restartLoopedDrill() {
+    ++m_drillLoopCount;
+    if (m_drillLoopSet && !m_drillSet.isEmpty()) {
+        loadDrillSetItem(m_drillSetIndex + 1);
+    } else {
+        m_remaining = m_sequence;
+        m_step = 0;
+        m_drillSolved = false;
+        m_drillFailed = false;
+        m_drillClock.restart();
+    }
+    emit drillChanged();
+    emit hintChanged();
+}
+
 void Backend::nextDrill() {
     ++m_hearGeneration;
     m_preview.clear();
@@ -1829,6 +1963,8 @@ void Backend::nextDrill() {
     m_step = 0;
     m_sequence.clear();
     m_remaining.clear();
+    m_drillLoopCount = 0;
+    m_drillLoopMisses = 0;
     auto *random = QRandomGenerator::global();
     if (m_drillMode == QLatin1String("chords")) {
         int id = random->bounded(8);
@@ -1864,6 +2000,11 @@ void Backend::nextDrill() {
         m_sequence = {note};
     }
     m_remaining = m_sequence;
+    if (m_drillLoop && m_drillMode == QLatin1String("scales"))
+        m_sequence = scaleWithReturn(m_sequence);
+    m_remaining = m_sequence;
+    if (m_drillLoop && m_drillLoopSet)
+        rebuildDrillSet();
     m_drillClock.restart();
     emit drillChanged();
     emit hintChanged();
@@ -2543,6 +2684,8 @@ QVector<int> Backend::expectedMidis() const {
 void Backend::failDrill() {
     m_drillFailed = true;
     m_drillStreak = 0;
+    if (m_drillLoop)
+        ++m_drillLoopMisses;
     emit drillChanged();
 }
 
@@ -2553,6 +2696,10 @@ void Backend::solveDrill() {
     ++m_solvedCount;
     m_solveMsTotal += double(m_drillClock.elapsed());
     m_remaining.clear();
+    if (m_drillLoop) {
+        restartLoopedDrill();
+        return;
+    }
     emit drillChanged();
 }
 
