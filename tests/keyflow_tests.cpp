@@ -11,6 +11,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -19,6 +20,8 @@
 
 #include "audiosynth.h"
 #include "backend.h"
+#include "casiotone.h"
+#include "fingering.h"
 #include "filepicker.h"
 #include "midiengine.h"
 #include "midifile.h"
@@ -324,6 +327,8 @@ private slots:
         QQuickStyle::setStyle("Material");
         // The developer's library must not leak into the suite. One test opts in.
         qputenv("KEYFLOW_MIDI_DIR", "none");
+        QSettings settings(QStringLiteral("keyflow"), QStringLiteral("keyflow"));
+        settings.clear();
     }
 
     void parsesFormatZeroWithRunningStatusAndHands() {
@@ -1477,6 +1482,7 @@ private slots:
         backend.simulatePedal(64, 0);
         auto *chord = item(window->contentItem(), "testChordButton");
         QVERIFY(chord);
+        QTRY_VERIFY(chord->isVisible() && chord->width() > 0 && chord->height() > 0);
         const QPoint chordAt = chord->mapToScene(QPointF(chord->width() / 2, chord->height() / 2)).toPoint();
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, chordAt);
         auto *action = item(window->contentItem(), "actionMessage");
@@ -1768,6 +1774,345 @@ private slots:
         backend.setLoopEnabled(false);
         backend.advanceBy(backend.songDuration() + 700.0);
         QVERIFY(!backend.playing());
+    }
+
+    void casioToneTableMatchesTheCdpS150Guide() {
+        QCOMPARE(kCasioToneCount, 10);
+        const int programs[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+        const char *names[] = {
+            "Grand Piano Standard", "Grand Piano Mellow", "Grand Piano Bright",
+            "Elec. Piano 1", "Elec. Piano 2", "Elec. Piano 3",
+            "Harpsichord", "Strings", "Pipe Organ", "Jazz Organ",
+        };
+        for (int i = 0; i < 10; ++i) {
+            QCOMPARE(casioToneAt(i).program, programs[i]);
+            QCOMPARE(casioToneAt(i).bankMsb, 0);
+            QCOMPARE(QString::fromLatin1(casioToneAt(i).name), QString::fromLatin1(names[i]));
+        }
+        QCOMPARE(casioToneIndexById(QStringLiteral("organ")), 8);
+        QCOMPARE(casioToneIndexById(QStringLiteral("piano")), 0);
+        QCOMPARE(casioToneIndexById(QStringLiteral("jazz-organ")), 9);
+        QCOMPARE(casioToneIndexById(QStringLiteral("nope")), -1);
+        QCOMPARE(casioToneForGmProgram(0), 0);
+        QCOMPARE(casioToneForGmProgram(4), 3);
+        QCOMPARE(casioToneForGmProgram(19), 8);
+        QCOMPARE(casioToneForGmProgram(33), 8);
+        QCOMPARE(casioToneForGmProgram(40), 7);
+        QCOMPARE(casioToneForGmProgram(48), 7);
+    }
+
+    void parserKeepsChannelsProgramsAndDrumNotes() {
+        // Format 1: piano on ch 1 with program 0, bass on ch 2 with program 33,
+        // drums on ch 10. Delta 0, note on, 500 ticks later note off.
+        const QByteArray piano = QByteArray::fromHex("00c00000903c408360803c0000ff2f00");
+        const QByteArray bass = QByteArray::fromHex("00c12100912440836081240000ff2f00");
+        const QByteArray drums = QByteArray::fromHex("00992440836089240000ff2f00");
+        const MidiSong song = MidiFile::parse(smf(1, 480, {piano, bass, drums}), QStringLiteral("band"));
+        QCOMPARE(song.error, MidiError::Ok);
+        QCOMPARE(song.notes.size(), 2);
+        QCOMPARE(song.drumNotes.size(), 1);
+        QCOMPARE(song.drumNotes.at(0).midi, 36);
+        QCOMPARE(song.drumNotes.at(0).channel, 9);
+        bool sawPiano = false;
+        bool sawBass = false;
+        for (const MidiNote &note : song.notes) {
+            if (note.midi == 60) {
+                sawPiano = true;
+                QCOMPARE(note.channel, 0);
+                QCOMPARE(note.program, 0);
+            }
+            if (note.midi == 36) {
+                sawBass = true;
+                QCOMPARE(note.channel, 1);
+                QCOMPARE(note.program, 33);
+            }
+        }
+        QVERIFY(sawPiano);
+        QVERIFY(sawBass);
+        QCOMPARE(pianoChannelOf(song), 0);
+        QCOMPARE(notesOnChannel(song, 0).notes.size(), 1);
+        QCOMPARE(notesOnChannel(song, 1).notes.size(), 1);
+    }
+
+    void toneChangeSendsBankSelectAndProgramChange() {
+        Backend backend;
+        backend.setOutputMode(int(Backend::OutputMode::MidiKeyboard));
+        backend.clearMidiOutgoing();
+        backend.setToneIndex(8);
+        QCOMPARE(backend.toneIndex(), 8);
+        QCOMPARE(backend.toneName(), QStringLiteral("Pipe Organ"));
+        const QVector<MidiOutEvent> events = backend.midiOutgoing();
+        QVERIFY(events.size() >= 3);
+        QCOMPARE(events.at(0).kind, MidiOutEvent::Control);
+        QCOMPARE(events.at(0).channel, 0);
+        QCOMPARE(events.at(0).data1, 0);
+        QCOMPARE(events.at(0).data2, 0);
+        QCOMPARE(events.at(1).kind, MidiOutEvent::Control);
+        QCOMPARE(events.at(1).data1, 32);
+        QCOMPARE(events.at(1).data2, 0);
+        QCOMPARE(events.at(2).kind, MidiOutEvent::Program);
+        QCOMPARE(events.at(2).data1, 8);
+
+        backend.clearMidiOutgoing();
+        QVERIFY(backend.setToneByName(QStringLiteral("organ")));
+        backend.cycleTone();
+        QCOMPARE(backend.toneIndex(), 9);
+
+        MidiSong song;
+        song.durationMs = 1000;
+        song.notes = {{60, 0, 400, true}};
+        backend.loadSong(song);
+        backend.setDemoMode(true);
+        backend.clearMidiOutgoing();
+        backend.setPlaying(true);
+        backend.setPlaying(false);
+        bool sawAllNotesOff = false;
+        bool sawPianoProgram = false;
+        for (const MidiOutEvent &event : backend.midiOutgoing()) {
+            if (event.kind == MidiOutEvent::Control && event.data1 == 123)
+                sawAllNotesOff = true;
+            if (event.kind == MidiOutEvent::Program && event.channel == 0 && event.data1 == 0)
+                sawPianoProgram = true;
+        }
+        QVERIFY(sawAllNotesOff);
+        QVERIFY(sawPianoProgram);
+        QCOMPARE(backend.toneIndex(), 9);
+    }
+
+    void bandModeKeepsThePianoPartForTraining() {
+        const QByteArray piano = QByteArray::fromHex("00c00000903c408360803c0000ff2f00");
+        const QByteArray bass = QByteArray::fromHex("00c12100912440836081240000ff2f00");
+        const QByteArray drums = QByteArray::fromHex("00992440836089240000ff2f00");
+        MidiSong song = MidiFile::parse(smf(1, 480, {piano, bass, drums}), QStringLiteral("band"));
+        QCOMPARE(song.notes.size(), 2);
+
+        Backend backend;
+        backend.setOutputMode(int(Backend::OutputMode::MidiKeyboard));
+        backend.loadSong(song);
+        QCOMPARE(backend.rawNoteCount(), 2);
+        backend.setBandMode(true);
+        QVERIFY(backend.bandMode());
+        QCOMPARE(backend.pianoChannel(), 0);
+        QCOMPARE(backend.rawNoteCount(), 1);
+        QCOMPARE(backend.activeNotes().at(0).toMap().value(QStringLiteral("midi")).toInt(), 60);
+        QCOMPARE(backend.bandParts().size(), 2);
+
+        backend.setWaitMode(false);
+        backend.setDemoMode(true);
+        backend.clearMidiOutgoing();
+        backend.setPlaying(true);
+        backend.advanceBy(10);
+        bool pianoOnCh1 = false;
+        bool bassOnCh2 = false;
+        bool bassProgram = false;
+        bool drumNote = false;
+        for (const MidiOutEvent &event : backend.midiOutgoing()) {
+            if (event.kind == MidiOutEvent::NoteOn && event.channel == 0 && event.data1 == 60)
+                pianoOnCh1 = true;
+            if (event.kind == MidiOutEvent::NoteOn && event.channel == 1 && event.data1 == 36)
+                bassOnCh2 = true;
+            if (event.kind == MidiOutEvent::Program && event.channel == 1 && event.data1 == 8)
+                bassProgram = true;
+            if (event.kind == MidiOutEvent::NoteOn && event.channel == 9)
+                drumNote = true;
+        }
+        QVERIFY(pianoOnCh1);
+        QVERIFY(bassOnCh2);
+        QVERIFY(bassProgram);
+        QVERIFY(!drumNote);
+
+        backend.setPartTone(1, 7);
+        QCOMPARE(backend.bandParts().at(1).toMap().value(QStringLiteral("toneIndex")).toInt(), 7);
+        backend.setPlaying(false);
+        backend.setBandMode(false);
+        QCOMPARE(backend.rawNoteCount(), 2);
+    }
+
+    void handsFollowNamedTracksThenSplitPoint() {
+        auto namedTrack = [](const QByteArray &name, int midi) {
+            QByteArray body;
+            body.append(char(0x00));
+            body.append(char(0xff));
+            body.append(char(0x03));
+            body.append(char(name.size()));
+            body.append(name);
+            body.append(char(0x00));
+            body.append(char(0x90));
+            body.append(char(midi));
+            body.append(char(0x40));
+            body.append(QByteArray::fromHex("8360"));
+            body.append(char(0x80));
+            body.append(char(midi));
+            body.append(char(0x00));
+            body.append(QByteArray::fromHex("00ff2f00"));
+            return body;
+        };
+        const MidiSong named = MidiFile::parse(smf(1, 480, {namedTrack("Piano right", 48), namedTrack("Piano left", 72)}));
+        QCOMPARE(named.error, MidiError::Ok);
+        QVERIFY(named.handsFromFile);
+        QCOMPARE(named.notes.size(), 2);
+        for (const MidiNote &note : named.notes) {
+            if (note.midi == 48)
+                QVERIFY(note.rightHand);
+            if (note.midi == 72)
+                QVERIFY(!note.rightHand);
+        }
+
+        const QByteArray high = QByteArray::fromHex("00904840836080480000ff2f00");
+        const QByteArray low = QByteArray::fromHex("00903040836080300000ff2f00");
+        MidiSong split = MidiFile::parse(smf(0, 480, {high}));
+        QCOMPARE(split.notes.size(), 1);
+        QVERIFY(!split.handsFromFile);
+        QVERIFY(split.notes.at(0).rightHand);
+        assignHands(split, 80);
+        QVERIFY(!split.notes.at(0).rightHand);
+        assignHands(split, 60);
+        QVERIFY(split.notes.at(0).rightHand);
+
+        const MidiSong two = MidiFile::parse(smf(1, 480, {high, low}));
+        QVERIFY(two.handsFromFile);
+        for (const MidiNote &note : two.notes) {
+            if (note.midi == 72)
+                QVERIFY(note.rightHand);
+            if (note.midi == 48)
+                QVERIFY(!note.rightHand);
+        }
+    }
+
+    void playbackVolumeScalesDemoAndLeavesLiveNotes() {
+        Backend backend;
+        QCOMPARE(backend.playbackVolume(), 65);
+        backend.setOutputMode(int(Backend::OutputMode::MidiKeyboard));
+        backend.setPlaybackVolume(50);
+        QCOMPARE(backend.playbackVolume(), 50);
+
+        MidiSong song;
+        song.durationMs = 1000;
+        song.notes = {{60, 0, 400, true, 0, 0, 100}};
+        backend.loadSong(song);
+        backend.setDemoMode(true);
+        backend.clearMidiOutgoing();
+        backend.setPlaying(true);
+        int demoVelocity = -1;
+        for (const MidiOutEvent &event : backend.midiOutgoing()) {
+            if (event.kind == MidiOutEvent::NoteOn && event.data1 == 60)
+                demoVelocity = event.data2;
+        }
+        QCOMPARE(demoVelocity, 50);
+        backend.setPlaying(false);
+
+        backend.setDemoMode(false);
+        backend.clearMidiOutgoing();
+        backend.simulateNoteOn(64);
+        int liveVelocity = -1;
+        int liveCc7 = -1;
+        for (const MidiOutEvent &event : backend.midiOutgoing()) {
+            if (event.kind == MidiOutEvent::NoteOn && event.data1 == 64)
+                liveVelocity = event.data2;
+            if (event.kind == MidiOutEvent::Control && event.channel == 0 && event.data1 == 7)
+                liveCc7 = event.data2;
+        }
+        QCOMPARE(liveVelocity, 96);
+        backend.simulateNoteOff(64);
+
+        Backend remembered;
+        QCOMPARE(remembered.playbackVolume(), 50);
+        remembered.setPlaybackVolume(65);
+        Q_UNUSED(liveCc7);
+    }
+
+    void leftOnlyDemoLeavesTheRightHandForWaitMode() {
+        MidiSong song;
+        song.durationMs = 4000;
+        song.notes = {{48, 1000, 400, false}, {72, 1000, 400, true}};
+        Backend backend;
+        backend.loadSong(song);
+        backend.setDemoHands(1);
+        backend.setDemoMode(true);
+        backend.setWaitMode(true);
+        backend.setPlaying(true);
+        backend.advanceBy(2000);
+        QVERIFY(closeTo(backend.songTime(), 1000, 0.01));
+        QVERIFY(backend.waitingForKeys());
+        QCOMPARE(backend.waitingLabel(), QStringLiteral("C5"));
+        QCOMPARE(backend.activeNotes().at(0).toMap().value(QStringLiteral("state")).toString(),
+                 QStringLiteral("hit"));
+        QCOMPARE(backend.activeNotes().at(1).toMap().value(QStringLiteral("state")).toString(),
+                 QStringLiteral("upcoming"));
+        backend.simulateNoteOn(72);
+        QVERIFY(!backend.waitingForKeys());
+        QCOMPARE(backend.hits(), 1);
+        backend.setPlaying(false);
+        backend.setDemoHands(0);
+    }
+
+    void trainStaffLightsHeldChordNotes() {
+        Backend backend;
+        backend.setView(1);
+        backend.setDrillMode(QStringLiteral("chords"));
+        const QVariantList chord = backend.drillTargetNotes();
+        QVERIFY(chord.size() >= 3);
+        QCOMPARE(backend.drillStaffMarks().size(), chord.size());
+        QCOMPARE(backend.drillStaffMarks().at(0).toMap().value(QStringLiteral("state")).toString(),
+                 QStringLiteral("pending"));
+        backend.simulateNoteOn(chord.at(0).toInt());
+        bool lit = false;
+        for (const QVariant &mark : backend.drillStaffMarks()) {
+            if (mark.toMap().value(QStringLiteral("midi")).toInt() == chord.at(0).toInt()) {
+                QCOMPARE(mark.toMap().value(QStringLiteral("state")).toString(), QStringLiteral("held"));
+                lit = true;
+            }
+        }
+        QVERIFY(lit);
+        backend.simulateNoteOff(chord.at(0).toInt());
+        for (const QVariant &mark : backend.drillStaffMarks()) {
+            if (mark.toMap().value(QStringLiteral("midi")).toInt() == chord.at(0).toInt())
+                QCOMPARE(mark.toMap().value(QStringLiteral("state")).toString(), QStringLiteral("held"));
+        }
+        backend.simulateNoteOn(chord.at(0).toInt() == 61 ? 62 : 61);
+        QCOMPARE(backend.drillStatusKind(), QStringLiteral("bad"));
+    }
+
+    void fingeringHintsFollowTheHintsSwitch() {
+        QCOMPARE(fingerFromText(QStringLiteral("3")), 3);
+        QCOMPARE(fingerFromText(QStringLiteral("R2")), 2);
+        QCOMPARE(fingerFromText(QStringLiteral("nope")), 0);
+        const QVector<FingerHint> triad = chordFingering({60, 64, 67}, true);
+        QCOMPARE(triad.size(), 3);
+        QCOMPARE(triad.at(0).finger, 1);
+        QCOMPARE(triad.at(1).finger, 3);
+        QCOMPARE(triad.at(2).finger, 5);
+        const QVector<FingerHint> left = chordFingering({48, 52, 55}, false);
+        QCOMPARE(left.at(0).finger, 5);
+        QCOMPARE(left.at(2).finger, 1);
+        const QVector<FingerHint> scale = scaleFingering(0, {60, 62, 64, 65, 67, 69, 71, 72});
+        QCOMPARE(scale.at(0).finger, 1);
+        QCOMPARE(scale.at(3).finger, 1);
+        QCOMPARE(scale.at(7).finger, 5);
+
+        Backend backend;
+        backend.setView(1);
+        backend.setDrillMode(QStringLiteral("chords"));
+        QVERIFY(backend.drillShowHints());
+        QVERIFY(!backend.fingerHints().isEmpty());
+        QVERIFY(backend.handPlacement().contains(QStringLiteral("thumb")));
+        backend.setDrillShowHints(false);
+        QVERIFY(backend.fingerHints().isEmpty());
+        QVERIFY(backend.handPlacement().isEmpty());
+        backend.setDrillShowHints(true);
+
+        // Lyric "4" on the same tick as C4 becomes a file finger and is kept.
+        QByteArray body;
+        body.append(char(0x00));
+        body.append(char(0xff));
+        body.append(char(0x05));
+        body.append(char(0x01));
+        body.append(char('4'));
+        body.append(QByteArray::fromHex("00903c408360803c0000ff2f00"));
+        const MidiSong song = MidiFile::parse(smf(0, 480, {body}));
+        QCOMPARE(song.notes.size(), 1);
+        QCOMPARE(song.notes.at(0).finger, 4);
+        QVERIFY(song.notes.at(0).fingerFromFile);
     }
 };
 

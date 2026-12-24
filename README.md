@@ -12,9 +12,46 @@ Five songs are built in. Keyflow also loads `.mid` and `.midi` files from `~/.lo
 
 Import Audio transcribes MP3, WAV, FLAC, OGG, M4A, or Opus through `audio2midi` and adds the result to the library. Hum / Sing (`H`) records from the microphone or desktop audio with `pw-record`, then transcribes humming or singing into MIDI with a detected key, tempo, and recommended chords.
 
-Demo Listen plays the song for you, including through a connected keyboard, and lets you jam along without Wait Mode or scoring.
+Demo Listen plays the song for you, including through a connected keyboard. With Hands set to Both, jam along without Wait Mode or scoring. Left only or Right only (`M`, or `--hands left`) plays that hand and leaves the other hand as guide notes, with Wait Mode, scoring, and difficulty still applied to the hand you play. Keyflow uses separate left/right tracks or channels when the file has them (as piano-midi.de files usually do) and otherwise splits at middle C. The Split slider moves that point when the file has one piano track.
+
+The Playback slider sets how loud demo and band accompaniment are. The default is 65%. Demo notes used to go out at the file's velocity, often with several notes at once, and Both output also sounded the PC synth, so the song sat louder than live Casio playing. Playback volume scales those demo and accompaniment velocities, and in band mode it also sets CC7 on the accompaniment channels. Notes you play yourself keep their own velocity, and MIDI channel 1 stays at CC7 127. `-` and `=` nudge the slider. The value is remembered between runs. `--volume 50` sets it at launch.
 
 The Output control plays through the PC speakers, the MIDI keyboard, both, or Auto, which follows whether a keyboard is plugged in. Press `O` to cycle.
+
+The Tone control picks the Casio CDP-S150 sound. Keyflow sends Bank Select MSB 0, Bank Select LSB 0, then Program Change on MIDI channel 1. Press `I` to cycle tones, or start with `--tone organ`. When playback stops or Keyflow quits, every channel gets All Notes Off and Program Change 0 (Grand Piano Standard), then channel 1 is set back to the tone you picked so live playing still matches the Tone control.
+
+Band mode (`B`, the Band button, or `--band`) keeps each song part on its own MIDI channel and maps the file's General MIDI program to the closest of the Casio's 10 tones. The falling-note view stays on the piano part. Drums stay off the Casio. `--drums-pc` (or the MIDI-page switch) plays the drum channel on the PC synth, which still has one piano voice. The MIDI page can override the tone of each part.
+
+Casio tone numbers below are from the CDP-S150 User's Guide Tone List (EN-27) and the CDP-S100/CDP-S150/EP-S120 MIDI Implementation (Bank Select 8.1, Program Change 9):
+
+| Tone | Program Change | Bank Select MSB |
+| --- | --- | --- |
+| Grand Piano Standard | 0 | 0 |
+| Grand Piano Mellow | 1 | 0 |
+| Grand Piano Bright | 2 | 0 |
+| Elec. Piano 1 | 3 | 0 |
+| Elec. Piano 2 | 4 | 0 |
+| Elec. Piano 3 | 5 | 0 |
+| Harpsichord | 6 | 0 |
+| Strings | 7 | 0 |
+| Pipe Organ | 8 | 0 |
+| Jazz Organ | 9 | 0 |
+
+`--tone` names: `grand` (or `piano`), `mellow`, `bright`, `epiano`, `epiano2`, `epiano3`, `harpsichord`, `strings`, `organ` (Pipe Organ), `jazz-organ`.
+
+General MIDI programs map to those tones in `src/casiotone.cpp` (`kGmToCasio`). Pianos stay pianos, organs go to Pipe or Jazz Organ, bass to Pipe Organ, strings and pads to Strings, guitars to Elec. Piano or Harpsichord. Edit that table if a mapping sounds wrong.
+
+The built-in PC synth still has one piano voice. Band-mode accompaniment on the speakers is that same piano sound. Only the Casio receives the per-part tones.
+
+In Train, each staff note turns green and glows while that correct key is held, and a chord note stays green after it has been accepted. A wrong key turns the staff red. The Hints switch also shows piano fingering: 1 is the thumb and 5 is the pinky, with L or R for the hand, on the staff and on the on-screen keys, plus where the thumb goes. Train chords use RH 1-3-5 (LH 5-3-1), and the four train scales use the usual thumb-under fingerings. Song practice uses a finger written in a MIDI lyric or text event when the file has one (`1`–`5`, or `R3` / `L2`). Otherwise Keyflow guesses a fingering from the hand and the previous note. That guess is a practice aid, not an edition: it does not know the printed fingering, and busy chords or leaps can be wrong.
+
+```
+keyflow --help
+keyflow --tone organ
+keyflow --band --demo song.mid
+keyflow --playlist Christmas --demo --band
+keyflow --demo --hands left --volume 50 song.mid
+```
 
 ## Shortcuts
 
@@ -30,6 +67,10 @@ The Output control plays through the PC speakers, the MIDI keyboard, both, or Au
 | T | Send a test chord |
 | C | Toggle PC piano keys |
 | O | Cycle audio output |
+| I | Cycle Casio tone |
+| B | Toggle band mode |
+| M | Cycle demo hands |
+| - = | Playback volume down or up |
 | H | Hum or sing to MIDI |
 | ? | Show or hide the shortcuts |
 | Q | Quit |

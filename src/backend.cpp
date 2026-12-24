@@ -15,9 +15,11 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSet>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QTime>
 #include <QUrl>
+#include <QVariantMap>
 #include <QWindow>
 
 #include <signal.h>
@@ -94,6 +96,9 @@ int computerMidi(int key) {
 
 Backend::Backend(FilePicker *picker, QObject *parent)
     : QObject(parent), m_picker(picker ? picker : new PortalFilePicker(this)), m_midi(this) {
+    for (int ch = 0; ch < 16; ++ch)
+        m_partTone[ch] = -1;
+    restorePlayback();
     m_timer.setInterval(16);
     m_timer.setTimerType(Qt::PreciseTimer);
     connect(&m_timer, &QTimer::timeout, this, &Backend::onTick);
@@ -158,6 +163,8 @@ Backend::Backend(FilePicker *picker, QObject *parent)
         m_midiWasConnected = m_midi.connected();
         emit midiChanged();
         finishOutputChange(wasPc, wasMidi);
+        if (m_midi.connected())
+            applyPracticeTone();
     });
     connect(m_picker, &FilePicker::openSelected, this, [this](const QUrl &url) {
         m_portalError.clear();
@@ -186,11 +193,14 @@ Backend::Backend(FilePicker *picker, QObject *parent)
     scanLibrary();
     rebuildPlaylists();
     applySong();
+    applyPracticeTone();
     nextDrill();
 }
 
 Backend::~Backend() {
     silenceDemo();
+    silenceBand();
+    resetKeyboard();
     m_synth.allNotesOff();
     m_audio2midi.disconnect();
     m_pwRecord.disconnect();
@@ -217,6 +227,7 @@ void Backend::setView(int view) {
         return;
     m_view = view;
     emit viewChanged();
+    emit hintChanged();
     updateTargets();
 }
 
@@ -591,12 +602,22 @@ void Backend::setPlaying(bool on) {
     if (on) {
         m_clock.restart();
         refreshWaiting();
+        if (m_bandMode)
+            applyBandPrograms();
+        else
+            applyPracticeTone();
+        applyPlaybackMix();
         if (m_demoMode)
             autoplayDemo();
+        if (m_bandMode)
+            autoplayBand();
         if (!m_waiting)
             m_timer.start();
     } else {
         m_timer.stop();
+        silenceDemo();
+        silenceBand();
+        resetKeyboard();
         if (m_waiting) {
             m_waiting = false;
             m_waitingLabel.clear();
@@ -632,7 +653,7 @@ void Backend::setWaitMode(bool on) {
             m_clock.restart();
             m_timer.start();
         }
-    } else if (m_playing && !m_demoMode) {
+    } else if (scoringActive()) {
         const double gate = nextGate();
         if (gate >= 0 && m_songTime > gate) {
             m_songTime = gate;
@@ -667,6 +688,9 @@ void Backend::toggleDemoMode() {
 
 void Backend::restart() {
     silenceDemo();
+    silenceBand();
+    m_bandNoteStarted.clear();
+    m_drumNoteStarted.clear();
     for (PlayNote &note : m_notes)
         note.state = 0;
     m_songTime = 0;
@@ -685,8 +709,12 @@ void Backend::restart() {
     if (m_playing) {
         m_clock.restart();
         refreshWaiting();
+        if (m_bandMode)
+            applyBandPrograms();
         if (m_demoMode)
             autoplayDemo();
+        if (m_bandMode)
+            autoplayBand();
     } else if (m_waiting) {
         m_waiting = false;
         m_waitingLabel.clear();
@@ -763,6 +791,10 @@ QVariantList Backend::activeNotes() const {
         map.insert(QStringLiteral("state"), note.state == 1 ? QStringLiteral("hit") : note.state == 2 ? QStringLiteral("miss") : QStringLiteral("upcoming"));
         map.insert(QStringLiteral("name"), noteName(note.midi));
         map.insert(QStringLiteral("id"), note.id);
+        map.insert(QStringLiteral("finger"), note.finger);
+        map.insert(QStringLiteral("fingerLabel"), note.finger > 0
+                       ? QString(note.rightHand ? QLatin1String("R") : QLatin1String("L")) + QString::number(note.finger)
+                       : QString());
         list.append(map);
     }
     return list;
@@ -863,12 +895,64 @@ QString Backend::drillPrompt() const {
     return tr("Play the note on the staff");
 }
 
+QVector<FingerHint> Backend::currentFingerHints() const {
+    if (m_view == 1) {
+        if (m_drillMode == QLatin1String("chords"))
+            return chordFingering(m_sequence, true);
+        if (m_drillMode == QLatin1String("scales"))
+            return scaleFingering(m_scaleId, m_sequence);
+        if (m_drillMode == QLatin1String("intervals"))
+            return intervalFingering(m_sequence);
+        if (!m_sequence.isEmpty())
+            return {noteFingering(m_sequence.first(), m_sequence.first() >= 60)};
+        return {};
+    }
+    QVector<FingerHint> hints;
+    for (const PlayNote &note : m_notes) {
+        if (note.state != 0)
+            continue;
+        const double delta = note.startMs - m_songTime;
+        if (delta > 450.0 || delta < -40.0)
+            continue;
+        FingerHint hint;
+        hint.midi = note.midi;
+        hint.finger = note.finger;
+        hint.rightHand = note.rightHand;
+        hints.append(hint);
+    }
+    return hints;
+}
+
+QVariantList Backend::fingerHints() const {
+    QVariantList list;
+    if (!m_showHints)
+        return list;
+    for (const FingerHint &hint : currentFingerHints()) {
+        QVariantMap row;
+        row.insert(QStringLiteral("midi"), hint.midi);
+        row.insert(QStringLiteral("finger"), hint.finger);
+        row.insert(QStringLiteral("hand"), hint.rightHand ? QStringLiteral("right") : QStringLiteral("left"));
+        row.insert(QStringLiteral("label"), fingerLabel(hint));
+        list.append(row);
+    }
+    return list;
+}
+
+QString Backend::handPlacement() const {
+    if (!m_showHints)
+        return {};
+    return handPlacementHint(currentFingerHints());
+}
+
 QString Backend::drillHint() const {
     if (!m_showHints || m_sequence.isEmpty())
         return {};
     QStringList names;
     for (int midi : m_sequence)
         names << noteName(midi);
+    const QString place = handPlacement();
+    if (!place.isEmpty())
+        return names.join(QStringLiteral("  ")) + QStringLiteral("  ·  ") + place;
     return names.join(QStringLiteral("  "));
 }
 
@@ -899,6 +983,32 @@ QVariantList Backend::drillRemainingNotes() const {
         return {m_sequence.at(m_step)};
     }
     return intsToList(m_remaining);
+}
+
+QVariantList Backend::drillStaffMarks() const {
+    QVariantList marks;
+    const QVariantList notes = drillStaffNotes();
+    for (const QVariant &value : notes) {
+        const int midi = value.toInt();
+        QString state = QStringLiteral("pending");
+        if (m_drillFailed && m_flash.contains(midi))
+            state = QStringLiteral("wrong");
+        else if (m_pressed.contains(midi) && (m_sequence.contains(midi) || m_remaining.contains(midi)
+                                              || m_drillMode == QLatin1String("scales")))
+            state = QStringLiteral("held");
+        else if (m_drillMode != QLatin1String("scales") && m_sequence.contains(midi) && !m_remaining.contains(midi))
+            state = QStringLiteral("held");
+        else if (m_drillSolved)
+            state = QStringLiteral("held");
+        QVariantMap row;
+        row.insert(QStringLiteral("midi"), midi);
+        row.insert(QStringLiteral("state"), state);
+        marks.append(row);
+    }
+    if (m_drillFailed && m_playedMidi >= 0 && !m_sequence.contains(m_playedMidi) && m_flashKind == QLatin1String("bad")) {
+        // Wrong pitches are usually off the staff; the staff still turns red.
+    }
+    return marks;
 }
 
 QVariantList Backend::drillStaffNotes() const {
@@ -932,6 +1042,7 @@ void Backend::setDrillShowHints(bool on) {
         return;
     m_showHints = on;
     emit drillChanged();
+    emit hintChanged();
 }
 
 double Backend::drillAvgMs() const {
@@ -983,8 +1094,10 @@ bool Backend::midiAudioFor(bool connected) const {
 void Backend::finishOutputChange(bool wasPc, bool wasMidi) {
     if (wasPc && !pcAudioActive())
         m_synth.allNotesOff();
-    if (wasMidi && !midiOutputActive())
+    if (wasMidi && !midiOutputActive()) {
         releaseMidiOutput();
+        resetKeyboard();
+    }
     if (pcAudioActive())
         syncSynthPedals();
     emit outputModeChanged();
@@ -996,32 +1109,313 @@ void Backend::syncSynthPedals() {
 }
 
 void Backend::releaseMidiOutput() {
-    const QVector<int> notes = m_midiSent;
+    const QVector<SoundingNote> notes = m_midiSent;
     m_midiSent.clear();
-    for (int midi : notes)
-        m_midi.sendNoteOff(midi);
+    for (const SoundingNote &note : notes)
+        m_midi.sendNoteOff(note.channel, note.midi);
+}
+
+bool Backend::wantsMidiOut() const {
+    if (m_outputMode == OutputMode::PcSpeakers)
+        return false;
+    if (m_outputMode == OutputMode::MidiKeyboard || m_outputMode == OutputMode::Both)
+        return true;
+    return m_midi.connected();
 }
 
 void Backend::sendOutputNoteOn(int midi, int velocity) {
-    if (midi < 0 || midi > 127)
-        return;
-    velocity = qBound(1, velocity, 127);
-    if (pcAudioActive())
-        m_synth.noteOn(midi, velocity);
-    if (!midiOutputActive())
-        return;
-    m_midi.sendNoteOn(midi, velocity);
-    if (!m_midiSent.contains(midi))
-        m_midiSent.append(midi);
+    sendOutputNoteOn(0, midi, velocity);
 }
 
 void Backend::sendOutputNoteOff(int midi) {
+    sendOutputNoteOff(0, midi);
+}
+
+int Backend::scaledPlaybackVelocity(int velocity) const {
+    velocity = qBound(1, velocity, 127);
+    return qBound(1, qRound(velocity * m_playbackVolume / 100.0), 127);
+}
+
+void Backend::sendPlaybackNoteOn(int channel, int midi, int velocity) {
+    sendOutputNoteOn(channel, midi, scaledPlaybackVelocity(velocity));
+}
+
+void Backend::sendOutputNoteOn(int channel, int midi, int velocity) {
     if (midi < 0 || midi > 127)
         return;
+    velocity = qBound(1, velocity, 127);
+    channel = qBound(0, channel, 15);
+    if (pcAudioActive())
+        m_synth.noteOn(midi, velocity);
+    if (!wantsMidiOut())
+        return;
+    m_midi.sendNoteOn(channel, midi, velocity);
+    for (const SoundingNote &held : m_midiSent) {
+        if (held.channel == channel && held.midi == midi)
+            return;
+    }
+    m_midiSent.append({channel, midi});
+}
+
+void Backend::sendOutputNoteOff(int channel, int midi) {
+    if (midi < 0 || midi > 127)
+        return;
+    channel = qBound(0, channel, 15);
     if (pcAudioActive())
         m_synth.noteOff(midi);
-    if (m_midiSent.removeOne(midi))
-        m_midi.sendNoteOff(midi);
+    for (int i = 0; i < m_midiSent.size(); ++i) {
+        if (m_midiSent.at(i).channel == channel && m_midiSent.at(i).midi == midi) {
+            m_midiSent.removeAt(i);
+            if (wantsMidiOut())
+                m_midi.sendNoteOff(channel, midi);
+            return;
+        }
+    }
+}
+
+QString Backend::toneName() const {
+    return QString::fromLatin1(casioToneAt(m_toneIndex).name);
+}
+
+void Backend::setToneIndex(int index) {
+    index = qBound(0, index, kCasioToneCount - 1);
+    if (index == m_toneIndex)
+        return;
+    m_toneIndex = index;
+    if (m_bandMode && m_playing)
+        applyBandPrograms();
+    else
+        applyPracticeTone();
+    emit toneChanged();
+}
+
+bool Backend::setToneByName(const QString &name) {
+    const int index = casioToneIndexById(name);
+    if (index < 0)
+        return false;
+    setToneIndex(index);
+    return true;
+}
+
+void Backend::cycleTone() {
+    setToneIndex((m_toneIndex + 1) % kCasioToneCount);
+}
+
+void Backend::setBandMode(bool on) {
+    if (m_bandMode == on)
+        return;
+    m_bandMode = on;
+    silenceBand();
+    applySong();
+    emit bandModeChanged();
+}
+
+void Backend::toggleBandMode() {
+    setBandMode(!m_bandMode);
+}
+
+void Backend::persistPlayback() const {
+    QSettings settings(QStringLiteral("keyflow"), QStringLiteral("keyflow"));
+    settings.setValue(QStringLiteral("playbackVolume"), m_playbackVolume);
+    settings.setValue(QStringLiteral("demoHands"), m_demoHands);
+    settings.setValue(QStringLiteral("splitPoint"), m_splitPoint);
+}
+
+void Backend::restorePlayback() {
+    QSettings settings(QStringLiteral("keyflow"), QStringLiteral("keyflow"));
+    m_playbackVolume = qBound(10, settings.value(QStringLiteral("playbackVolume"), 65).toInt(), 100);
+    m_demoHands = qBound(0, settings.value(QStringLiteral("demoHands"), 0).toInt(), 2);
+    m_splitPoint = qBound(36, settings.value(QStringLiteral("splitPoint"), 60).toInt(), 84);
+}
+
+void Backend::applyPlaybackMix() {
+    if (!wantsMidiOut())
+        return;
+    // Channel 1 stays at full CC7 so notes the player sends back to the Casio
+    // keep their own velocity. Demo notes on channel 1 are velocity-scaled.
+    m_midi.sendControl(0, 7, 127);
+    if (!m_bandMode)
+        return;
+    const int cc = qBound(1, qRound(127.0 * m_playbackVolume / 100.0), 127);
+    bool used[16] = {};
+    for (const MidiNote &note : m_rawSong.notes) {
+        if (note.channel >= 0 && note.channel < 16)
+            used[note.channel] = true;
+    }
+    for (int ch = 1; ch < 16; ++ch) {
+        if (used[ch])
+            m_midi.sendControl(ch, 7, cc);
+    }
+}
+
+void Backend::setPlaybackVolume(int volume) {
+    volume = qBound(10, volume, 100);
+    if (volume == m_playbackVolume)
+        return;
+    m_playbackVolume = volume;
+    persistPlayback();
+    applyPlaybackMix();
+    emit playbackChanged();
+}
+
+void Backend::nudgePlaybackVolume(int delta) {
+    setPlaybackVolume(m_playbackVolume + delta);
+}
+
+void Backend::setDemoHands(int hands) {
+    hands = qBound(0, hands, 2);
+    if (hands == m_demoHands)
+        return;
+    m_demoHands = hands;
+    persistPlayback();
+    if (m_playing && m_demoMode) {
+        silenceDemo();
+        autoplayDemo();
+        refreshWaiting();
+    }
+    emit playbackChanged();
+    updateTargets();
+}
+
+void Backend::cycleDemoHands() {
+    setDemoHands((m_demoHands + 1) % 3);
+}
+
+bool Backend::setDemoHandsByName(const QString &name) {
+    const QString key = name.trimmed().toLower();
+    if (key == QLatin1String("both") || key == QLatin1String("all")) {
+        setDemoHands(0);
+        return true;
+    }
+    if (key == QLatin1String("left") || key == QLatin1String("lh")) {
+        setDemoHands(1);
+        return true;
+    }
+    if (key == QLatin1String("right") || key == QLatin1String("rh")) {
+        setDemoHands(2);
+        return true;
+    }
+    return false;
+}
+
+void Backend::setSplitPoint(int midi) {
+    midi = qBound(36, midi, 84);
+    if (midi == m_splitPoint)
+        return;
+    m_splitPoint = midi;
+    persistPlayback();
+    applySong();
+    emit playbackChanged();
+    emit songsChanged();
+}
+
+void Backend::setDrumsToPc(bool on) {
+    if (m_drumsToPc == on)
+        return;
+    m_drumsToPc = on;
+    if (!on) {
+        for (int midi : m_drumSounding)
+            m_synth.noteOff(midi);
+        m_drumSounding.clear();
+    }
+    emit bandModeChanged();
+}
+
+void Backend::setPartTone(int channel, int toneIndex) {
+    if (channel < 0 || channel > 15)
+        return;
+    if (toneIndex < -1 || toneIndex >= kCasioToneCount)
+        return;
+    if (m_partTone[channel] == toneIndex)
+        return;
+    m_partTone[channel] = toneIndex;
+    if (m_bandMode && m_playing)
+        applyBandPrograms();
+    emit bandModeChanged();
+}
+
+int Backend::toneForChannel(int channel) const {
+    if (channel >= 0 && channel < 16 && m_partTone[channel] >= 0)
+        return m_partTone[channel];
+    int program = 0;
+    if (channel >= 0 && channel < 16)
+        program = m_rawSong.channelProgram[channel];
+    for (const MidiNote &note : m_rawSong.notes) {
+        if (note.channel == channel) {
+            program = note.program;
+            break;
+        }
+    }
+    if (channel == m_pianoChannel)
+        return m_toneIndex;
+    return casioToneForGmProgram(program);
+}
+
+QVariantList Backend::bandParts() const {
+    QVariantList parts;
+    int counts[16] = {};
+    int programs[16] = {};
+    for (int ch = 0; ch < 16; ++ch)
+        programs[ch] = m_rawSong.channelProgram[ch];
+    for (const MidiNote &note : m_rawSong.notes) {
+        if (note.channel < 0 || note.channel > 15)
+            continue;
+        ++counts[note.channel];
+        programs[note.channel] = note.program;
+    }
+    for (int ch = 0; ch < 16; ++ch) {
+        if (counts[ch] <= 0)
+            continue;
+        const int tone = toneForChannel(ch);
+        QVariantMap row;
+        row.insert(QStringLiteral("channel"), ch + 1);
+        row.insert(QStringLiteral("channelIndex"), ch);
+        row.insert(QStringLiteral("gmProgram"), programs[ch]);
+        row.insert(QStringLiteral("toneIndex"), tone);
+        row.insert(QStringLiteral("toneName"), QString::fromLatin1(casioToneAt(tone).name));
+        row.insert(QStringLiteral("noteCount"), counts[ch]);
+        row.insert(QStringLiteral("pianoPart"), ch == m_pianoChannel);
+        parts.append(row);
+    }
+    return parts;
+}
+
+void Backend::applyPracticeTone() {
+    if (!wantsMidiOut())
+        return;
+    const CasioTone &tone = casioToneAt(m_toneIndex);
+    m_midi.sendBankAndProgram(0, tone.bankMsb, kCasioBankLsb, tone.program);
+}
+
+void Backend::applyBandPrograms() {
+    if (!wantsMidiOut() || !m_bandMode)
+        return;
+    bool used[16] = {};
+    for (const MidiNote &note : m_rawSong.notes) {
+        if (note.channel >= 0 && note.channel < 16)
+            used[note.channel] = true;
+    }
+    for (int ch = 0; ch < 16; ++ch) {
+        if (!used[ch])
+            continue;
+        const CasioTone &tone = casioToneAt(toneForChannel(ch));
+        m_midi.sendBankAndProgram(ch, tone.bankMsb, kCasioBankLsb, tone.program);
+    }
+}
+
+void Backend::resetKeyboard() {
+    if (!wantsMidiOut())
+        return;
+    m_midi.resetKeyboard(m_toneIndex);
+}
+
+MidiSong Backend::trainingSong(const MidiSong &raw) const {
+    if (!m_bandMode)
+        return raw;
+    const int channel = pianoChannelOf(raw);
+    if (channel < 0)
+        return raw;
+    return notesOnChannel(raw, channel);
 }
 
 void Backend::setOutputMode(int mode) {
@@ -1472,6 +1866,7 @@ void Backend::nextDrill() {
     m_remaining = m_sequence;
     m_drillClock.restart();
     emit drillChanged();
+    emit hintChanged();
 }
 
 void Backend::hearDrill() {
@@ -1532,13 +1927,17 @@ void Backend::advanceBy(double musicalMs) {
         return;
     }
     const double target = m_songTime + musicalMs;
-    if (m_waitMode && m_playing && !m_demoMode) {
+    if (m_waitMode && scoringActive()) {
         const double gate = nextGate();
         if (gate >= 0 && target >= gate - 0.0001) {
             const bool moved = qAbs(m_songTime - gate) > 0.0001;
             m_songTime = gate;
             if (moved)
                 emit songTimeChanged();
+            if (m_demoMode && m_playing)
+                autoplayDemo();
+            if (m_bandMode && m_playing)
+                autoplayBand();
             refreshWaiting();
             updateTargets();
             return;
@@ -1547,9 +1946,12 @@ void Backend::advanceBy(double musicalMs) {
     m_songTime = target;
     if (m_demoMode && m_playing)
         autoplayDemo();
-    else if (!m_demoMode && !m_waitMode)
+    else if (scoringActive() && !m_waitMode)
         judgeMisses();
+    if (m_bandMode && m_playing)
+        autoplayBand();
     emit songTimeChanged();
+    emit hintChanged();
     updateTargets();
     if (m_playing && m_durationMs > 0 && m_songTime > m_durationMs + 500) {
         if (playlistActive()) {
@@ -1695,6 +2097,26 @@ void Backend::ensureLoaded(int index) {
     clearError();
 }
 
+bool Backend::demoPlaysNote(const PlayNote &note) const {
+    if (!m_demoMode)
+        return false;
+    if (m_demoHands == 1)
+        return !note.rightHand;
+    if (m_demoHands == 2)
+        return note.rightHand;
+    return true;
+}
+
+bool Backend::playerNote(const PlayNote &note) const {
+    if (!m_demoMode || m_demoHands == 0)
+        return !m_demoMode;
+    return !demoPlaysNote(note);
+}
+
+bool Backend::scoringActive() const {
+    return m_view == 0 && m_playing && (!m_demoMode || m_demoHands != 0);
+}
+
 void Backend::autoplayDemo() {
     if (!m_demoMode)
         return;
@@ -1702,17 +2124,20 @@ void Backend::autoplayDemo() {
     for (PlayNote &note : m_notes) {
         if (note.state != 0 || note.startMs > m_songTime + 0.0001)
             continue;
+        if (!demoPlaysNote(note))
+            continue;
         note.state = 1;
         flashed.append(note.midi);
-        sendOutputNoteOn(note.midi, 88);
+        const int channel = m_bandMode ? note.channel : 0;
+        sendPlaybackNoteOn(channel, note.midi, note.velocity);
         m_demoSounding.append(note.midi);
         const int midi = note.midi;
         const int generation = m_demoGeneration;
         const int holdMs = qMax(1, qRound(note.durationMs / m_tempoScale));
-        QTimer::singleShot(holdMs, this, [this, midi, generation] {
+        QTimer::singleShot(holdMs, this, [this, midi, channel, generation] {
             if (generation != m_demoGeneration)
                 return;
-            sendOutputNoteOff(midi);
+            sendOutputNoteOff(channel, midi);
             m_demoSounding.removeOne(midi);
         });
     }
@@ -1730,7 +2155,76 @@ void Backend::silenceDemo() {
     const QVector<int> sounding = m_demoSounding;
     m_demoSounding.clear();
     for (int midi : sounding)
-        sendOutputNoteOff(midi);
+        sendOutputNoteOff(m_bandMode ? m_pianoChannel : 0, midi);
+}
+
+void Backend::autoplayBand() {
+    if (!m_bandMode || !m_playing)
+        return;
+    if (m_bandNoteStarted.size() != m_rawSong.notes.size())
+        m_bandNoteStarted = QVector<char>(m_rawSong.notes.size(), 0);
+    if (m_drumNoteStarted.size() != m_rawSong.drumNotes.size())
+        m_drumNoteStarted = QVector<char>(m_rawSong.drumNotes.size(), 0);
+    const int generation = m_bandGeneration;
+    auto playNote = [&](int channel, int midi, int velocity, double durationMs, bool drums) {
+        if (drums) {
+            if (!m_drumsToPc || !pcAudioActive())
+                return;
+            m_synth.noteOn(midi, scaledPlaybackVelocity(velocity));
+            m_drumSounding.append(midi);
+        } else {
+            sendPlaybackNoteOn(channel, midi, velocity);
+            m_bandSounding.append({channel, midi});
+        }
+        const int holdMs = qMax(1, qRound(durationMs / m_tempoScale));
+        QTimer::singleShot(holdMs, this, [this, channel, midi, drums, generation] {
+            if (generation != m_bandGeneration)
+                return;
+            if (drums) {
+                m_synth.noteOff(midi);
+                m_drumSounding.removeOne(midi);
+            } else {
+                sendOutputNoteOff(channel, midi);
+                for (int i = 0; i < m_bandSounding.size(); ++i) {
+                    if (m_bandSounding.at(i).channel == channel && m_bandSounding.at(i).midi == midi) {
+                        m_bandSounding.removeAt(i);
+                        break;
+                    }
+                }
+            }
+        });
+    };
+
+    for (int i = 0; i < m_rawSong.notes.size(); ++i) {
+        const MidiNote &note = m_rawSong.notes.at(i);
+        if (note.channel == m_pianoChannel || m_bandNoteStarted.at(i))
+            continue;
+        if (note.startMs > m_songTime + 0.0001)
+            continue;
+        m_bandNoteStarted[i] = 1;
+        playNote(note.channel, note.midi, note.velocity, note.durationMs, false);
+    }
+    if (m_drumsToPc) {
+        for (int i = 0; i < m_rawSong.drumNotes.size(); ++i) {
+            const MidiNote &note = m_rawSong.drumNotes.at(i);
+            if (m_drumNoteStarted.at(i) || note.startMs > m_songTime + 0.0001)
+                continue;
+            m_drumNoteStarted[i] = 1;
+            playNote(note.channel, note.midi, note.velocity, note.durationMs, true);
+        }
+    }
+}
+
+void Backend::silenceBand() {
+    ++m_bandGeneration;
+    const QVector<SoundingNote> sounding = m_bandSounding;
+    m_bandSounding.clear();
+    for (const SoundingNote &note : sounding)
+        sendOutputNoteOff(note.channel, note.midi);
+    const QVector<int> drums = m_drumSounding;
+    m_drumSounding.clear();
+    for (int midi : drums)
+        m_synth.noteOff(midi);
 }
 
 void Backend::adopt(const MidiSong &song, int builtIn, const QString &group) {
@@ -1749,6 +2243,8 @@ void Backend::adopt(const MidiSong &song, int builtIn, const QString &group) {
 
 void Backend::applySong() {
     silenceDemo();
+    silenceBand();
+    resetKeyboard();
     const bool wasPlaying = m_playing;
     m_timer.stop();
     m_playing = false;
@@ -1756,10 +2252,21 @@ void Backend::applySong() {
     m_durationMs = 0;
     m_rawSong = MidiSong();
     m_song = MidiSong();
+    m_trainingRaw = MidiSong();
+    m_pianoChannel = 0;
+    m_bandNoteStarted.clear();
+    m_drumNoteStarted.clear();
     if (m_songIndex >= 0 && m_songIndex < m_entries.size()) {
         m_rawSong = m_entries.at(m_songIndex).song;
-        m_song = arrangeForDifficulty(m_rawSong, static_cast<Difficulty>(m_difficulty));
-        m_durationMs = m_song.durationMs;
+        m_pianoChannel = pianoChannelOf(m_rawSong);
+        if (m_pianoChannel < 0)
+            m_pianoChannel = 0;
+        MidiSong trained = trainingSong(m_rawSong);
+        assignHands(trained, m_splitPoint);
+        applySongFingering(trained);
+        m_trainingRaw = trained;
+        m_song = arrangeForDifficulty(trained, static_cast<Difficulty>(m_difficulty));
+        m_durationMs = m_bandMode ? m_rawSong.durationMs : m_song.durationMs;
         for (const MidiNote &note : m_song.notes) {
             PlayNote play;
             play.midi = note.midi;
@@ -1767,6 +2274,9 @@ void Backend::applySong() {
             play.durationMs = note.durationMs;
             play.rightHand = note.rightHand;
             play.id = m_nextId++;
+            play.channel = note.channel;
+            play.velocity = note.velocity > 0 ? note.velocity : 88;
+            play.finger = note.finger;
             m_notes.append(play);
         }
     }
@@ -1790,6 +2300,8 @@ void Backend::applySong() {
     emit waitingChanged();
     emit activeNotesChanged();
     emit targetNotesChanged();
+    emit bandModeChanged();
+    emit hintChanged();
 }
 
 void Backend::onTick() {
@@ -1803,6 +2315,8 @@ void Backend::ingest(int midi, int velocity, bool on, const QString &sourceKey, 
         m_pressed.removeAll(midi);
         logEvent(sourceKey, sourceName, QStringLiteral("off"), midi, 0);
         emit pressedNotesChanged();
+        if (m_view == 1)
+            emit drillChanged();
         return;
     }
     const bool fresh = !m_pressed.contains(midi);
@@ -1810,22 +2324,26 @@ void Backend::ingest(int midi, int velocity, bool on, const QString &sourceKey, 
         m_pressed.append(midi);
     logEvent(sourceKey, sourceName, QStringLiteral("on"), midi, velocity);
     emit pressedNotesChanged();
+    if (m_view == 1)
+        emit drillChanged();
     if (!fresh)
         return;
     if (m_view == 1)
         judgeDrill(midi);
-    else if (m_view == 0 && m_playing && !m_demoMode)
+    else if (scoringActive())
         judgePlay(midi);
 }
 
 void Backend::judgePlay(int midi) {
-    if (m_demoMode)
+    if (!scoringActive())
         return;
     int best = -1;
     double bestAbs = 1e9;
     double bestDelta = 0;
     for (int i = 0; i < m_notes.size(); ++i) {
         if (m_notes.at(i).state != 0 || m_notes.at(i).midi != midi)
+            continue;
+        if (!playerNote(m_notes.at(i)))
             continue;
         const double delta = m_songTime - m_notes.at(i).startMs;
         const double ad = qAbs(delta);
@@ -1856,12 +2374,14 @@ void Backend::judgePlay(int midi) {
 }
 
 void Backend::judgeMisses() {
-    if (m_demoMode)
+    if (!scoringActive())
         return;
     bool any = false;
     int last = -1;
     for (PlayNote &note : m_notes) {
         if (note.state != 0 || m_songTime <= note.startMs + 280.0)
+            continue;
+        if (!playerNote(note))
             continue;
         note.state = 2;
         score(Mark::Miss);
@@ -1881,9 +2401,11 @@ void Backend::judgeDrill(int midi) {
     const auto wrong = [this, midi] {
         m_flash = {midi};
         m_flashKind = QStringLiteral("bad");
+        m_playedMidi = midi;
         m_flashTimer.start(240);
         emit feedbackChanged();
         failDrill();
+        emit drillChanged();
     };
     if (m_drillMode == QLatin1String("scales")) {
         if (m_step >= m_sequence.size())
@@ -1954,11 +2476,11 @@ void Backend::showMark(Mark mark, int midi) {
 void Backend::refreshWaiting() {
     QStringList names;
     bool wait = false;
-    if (m_waitMode && m_playing && !m_demoMode) {
+    if (m_waitMode && scoringActive()) {
         const double gate = nextGate();
         if (gate >= 0 && m_songTime >= gate - 0.05) {
             for (const PlayNote &note : m_notes) {
-                if (note.state == 0 && qAbs(note.startMs - gate) <= 40.0)
+                if (note.state == 0 && playerNote(note) && qAbs(note.startMs - gate) <= 40.0)
                     names << noteName(note.midi);
             }
             wait = !names.isEmpty();
@@ -1984,6 +2506,8 @@ void Backend::updateTargets() {
         for (const PlayNote &note : m_notes) {
             if (note.state != 0)
                 continue;
+            if (m_demoMode && m_demoHands != 0 && !playerNote(note))
+                continue;
             const double delta = note.startMs - m_songTime;
             if (delta <= 450.0 && delta >= -40.0)
                 next.append(note.midi);
@@ -1998,7 +2522,7 @@ void Backend::updateTargets() {
 double Backend::nextGate() const {
     double gate = -1;
     for (const PlayNote &note : m_notes) {
-        if (note.state == 0 && (gate < 0 || note.startMs < gate))
+        if (note.state == 0 && playerNote(note) && (gate < 0 || note.startMs < gate))
             gate = note.startMs;
     }
     return gate;
@@ -2010,7 +2534,7 @@ QVector<int> Backend::expectedMidis() const {
     if (gate < 0)
         return notes;
     for (const PlayNote &note : m_notes) {
-        if (note.state == 0 && qAbs(note.startMs - gate) <= 40.0)
+        if (note.state == 0 && playerNote(note) && qAbs(note.startMs - gate) <= 40.0)
             notes.append(note.midi);
     }
     return notes;

@@ -1,5 +1,6 @@
 // Keyflow — piano practice with falling notes and a USB-MIDI keyboard.
 
+#include <QByteArray>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeySequence>
@@ -10,11 +11,42 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <cstdio>
+#include <cstring>
+
 #include "backend.h"
 #include "theme.h"
 #include "translator.h"
 
+static void printHelp() {
+    const QByteArray text =
+        "Keyflow — piano practice with falling notes and a USB-MIDI keyboard.\n"
+        "\n"
+        "Usage: keyflow [options] [file.mid]\n"
+        "\n"
+        "  --playlist NAME   Start a built-in or library playlist\n"
+        "  --demo            Start Demo Listen (with --playlist, auto-play it)\n"
+        "  --tone NAME       Casio CDP-S150 tone: grand, mellow, bright, epiano,\n"
+        "                    epiano2, epiano3, harpsichord, strings, organ, jazz-organ\n"
+        "  --band            Keep each MIDI channel on its own Casio part and map\n"
+        "                    General MIDI programs to the closest of the 10 tones\n"
+        "  --drums-pc        In band mode, play the drum channel on the PC synth\n"
+        "  --volume N        Demo/accompaniment volume 10-100 (default 65)\n"
+        "  --hands both|left|right\n"
+        "                    In demo mode, play both hands or only one hand\n"
+        "  --split N         Hand split MIDI note when the file has one piano track\n"
+        "  --help            Show this help\n";
+    fwrite(text.constData(), 1, size_t(text.size()), stdout);
+}
+
 int main(int argc, char *argv[]) {
+    for (int i = 1; i < argc; ++i) {
+        if (qstrcmp(argv[i], "--help") == 0 || qstrcmp(argv[i], "-h") == 0) {
+            printHelp();
+            return 0;
+        }
+    }
+
     QGuiApplication app(argc, argv);
     app.setApplicationName("keyflow");
     app.setApplicationVersion("0.1.0");
@@ -41,17 +73,54 @@ int main(int argc, char *argv[]) {
 
     const QStringList arguments = app.arguments();
     QString startupPlaylist;
+    QString startupTone;
     bool startupDemo = false;
+    bool startupBand = false;
+    bool startupDrumsPc = false;
+    QString startupHands;
+    int startupVolume = -1;
+    int startupSplit = -1;
     for (int i = 1; i < arguments.size(); ++i) {
         const QString &arg = arguments.at(i);
         if (arg == QLatin1String("--playlist") && i + 1 < arguments.size()) {
             startupPlaylist = arguments.at(++i);
         } else if (arg == QLatin1String("--demo")) {
             startupDemo = true;
+        } else if (arg == QLatin1String("--tone") && i + 1 < arguments.size()) {
+            startupTone = arguments.at(++i);
+        } else if (arg == QLatin1String("--band")) {
+            startupBand = true;
+        } else if (arg == QLatin1String("--drums-pc")) {
+            startupDrumsPc = true;
+        } else if (arg == QLatin1String("--volume") && i + 1 < arguments.size()) {
+            startupVolume = arguments.at(++i).toInt();
+        } else if (arg == QLatin1String("--hands") && i + 1 < arguments.size()) {
+            startupHands = arguments.at(++i);
+        } else if (arg == QLatin1String("--split") && i + 1 < arguments.size()) {
+            startupSplit = arguments.at(++i).toInt();
+        } else if (arg == QLatin1String("--help") || arg == QLatin1String("-h")) {
+            printHelp();
+            return 0;
         } else if (!arg.startsWith('-')) {
             backend.loadMidiFile(arg);
             break;
         }
+    }
+    if (!startupTone.isEmpty() && !backend.setToneByName(startupTone)) {
+        fprintf(stderr, "Unknown tone '%s'. Try --help.\n", qPrintable(startupTone));
+        return 1;
+    }
+    if (startupBand)
+        backend.setBandMode(true);
+    if (startupDrumsPc)
+        backend.setDrumsToPc(true);
+    if (startupVolume >= 0)
+        backend.setPlaybackVolume(startupVolume);
+    if (startupSplit >= 0)
+        backend.setSplitPoint(startupSplit);
+    if (!startupHands.isEmpty() && !backend.setDemoHandsByName(startupHands)) {
+        fprintf(stderr, "Unknown --hands value '%s'. Use both, left, or right.\n", qPrintable(startupHands));
+        return 1;
     }
     if (!startupPlaylist.isEmpty())
         backend.startPlaylistByName(startupPlaylist, startupDemo);

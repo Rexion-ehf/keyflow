@@ -25,6 +25,17 @@ Item {
         return false
     }
 
+    function fingerText(midi) {
+        if (!backend.drillShowHints)
+            return ""
+        let hints = backend.fingerHints
+        for (let i = 0; i < hints.length; i++) {
+            if (hints[i].midi === midi)
+                return hints[i].label
+        }
+        return ""
+    }
+
     function keyFill(midi, white) {
         let ivory = white ? "#f7f4ee" : "#17171c"
         if (contains(backend.flashNotes, midi)) {
@@ -134,6 +145,16 @@ Item {
                         color: "#3a342c"
                         font.pixelSize: parent.width > 22 ? 11 : 9
                     }
+                    Label {
+                        visible: board.fingerText(modelData).length > 0
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.top: parent.top
+                        anchors.topMargin: 4
+                        text: board.fingerText(modelData)
+                        color: "#1a1a1e"
+                        font.pixelSize: 11
+                        font.bold: true
+                    }
                     MouseArea {
                         anchors.fill: parent
                         onPressed: backend.simulateNoteOn(modelData)
@@ -157,6 +178,16 @@ Item {
                     color: board.keyFill(modelData, false)
                     border.width: board.contains(board.shownTargets(), modelData) ? 2 : 0
                     border.color: theme.accent
+                    Label {
+                        visible: board.fingerText(modelData).length > 0
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.top: parent.top
+                        anchors.topMargin: 3
+                        text: board.fingerText(modelData)
+                        color: "#f7f7f8"
+                        font.pixelSize: 10
+                        font.bold: true
+                    }
                     MouseArea {
                         anchors.fill: parent
                         onPressed: backend.simulateNoteOn(modelData)

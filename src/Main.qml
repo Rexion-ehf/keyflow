@@ -115,6 +115,36 @@ ApplicationWindow {
         onActivated: backend.cycleOutputMode()
     }
     Shortcut {
+        sequence: "I"
+        context: Qt.WindowShortcut
+        enabled: !win.chromeOpen
+        onActivated: backend.cycleTone()
+    }
+    Shortcut {
+        sequence: "B"
+        context: Qt.WindowShortcut
+        enabled: !win.chromeOpen
+        onActivated: backend.toggleBandMode()
+    }
+    Shortcut {
+        sequence: "M"
+        context: Qt.WindowShortcut
+        enabled: !win.chromeOpen
+        onActivated: backend.cycleDemoHands()
+    }
+    Shortcut {
+        sequence: "-"
+        context: Qt.WindowShortcut
+        enabled: !win.chromeOpen
+        onActivated: backend.nudgePlaybackVolume(-5)
+    }
+    Shortcut {
+        sequence: "="
+        context: Qt.WindowShortcut
+        enabled: !win.chromeOpen
+        onActivated: backend.nudgePlaybackVolume(5)
+    }
+    Shortcut {
         sequence: "H"
         context: Qt.WindowShortcut
         enabled: !win.chromeOpen && !backend.computerKeys
@@ -208,6 +238,10 @@ ApplicationWindow {
                     { keys: "T", action: qsTr("Send a test chord") },
                     { keys: "C", action: qsTr("Toggle PC piano keys") },
                     { keys: "O", action: qsTr("Cycle audio output") },
+                    { keys: "I", action: qsTr("Cycle Casio tone") },
+                    { keys: "B", action: qsTr("Toggle band mode") },
+                    { keys: "M", action: qsTr("Cycle demo hands") },
+                    { keys: "-  =", action: qsTr("Playback volume down or up") },
                     { keys: "H", action: qsTr("Hum or sing to MIDI") },
                     { keys: "[  ]", action: qsTr("Previous track") + " / " + qsTr("Next track") },
                     { keys: "L", action: qsTr("Toggle playlist loop") },
