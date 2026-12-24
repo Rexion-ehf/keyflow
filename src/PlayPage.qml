@@ -1,10 +1,12 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 Item {
     id: page
     objectName: "playView"
+    readonly property bool popupOpen: playlistBox.popup.opened
 
     function shown(n) {
         return translator.language.length >= 0 ? Number(n).toLocaleString(Qt.locale(), "f", 0) : ""
@@ -108,6 +110,73 @@ Item {
                     font.pixelSize: 13
                 }
             }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            spacing: 8
+
+            Label {
+                text: qsTr("Playlist")
+                font.pixelSize: 12
+                color: theme.colors.muted
+            }
+            ComboBox {
+                id: playlistBox
+                objectName: "playlistBox"
+                model: backend.playlistNames
+                currentIndex: backend.playlistIndex
+                Layout.preferredWidth: 260
+                Layout.maximumWidth: 320
+                font.pixelSize: 12
+                Material.roundedScale: theme.radius
+                focusPolicy: Qt.NoFocus
+                onActivated: function (index) {
+                    if (backend.playlistIndex !== index)
+                        backend.playlistIndex = index
+                }
+            }
+            AccentButton {
+                objectName: "prevTrackButton"
+                text: qsTr("Prev")
+                enabled: backend.playlistActive
+                leftPadding: 8
+                rightPadding: 8
+                onClicked: backend.previousTrack()
+            }
+            AccentButton {
+                objectName: "nextTrackButton"
+                text: qsTr("Next")
+                enabled: backend.playlistActive
+                leftPadding: 8
+                rightPadding: 8
+                onClicked: backend.nextTrack()
+            }
+            Label {
+                visible: backend.playlistActive
+                text: backend.playlistPositionLabel
+                font.pixelSize: 12
+                color: theme.colors.muted
+            }
+            AccentButton {
+                objectName: "loopButton"
+                text: qsTr("Loop")
+                highlighted: backend.loopEnabled
+                leftPadding: 8
+                rightPadding: 8
+                onClicked: backend.toggleLoop()
+            }
+            AccentButton {
+                objectName: "shuffleButton"
+                text: qsTr("Shuffle")
+                highlighted: backend.shuffleEnabled
+                leftPadding: 8
+                rightPadding: 8
+                onClicked: backend.toggleShuffle()
+            }
+            Item { Layout.fillWidth: true }
         }
 
         Rectangle {

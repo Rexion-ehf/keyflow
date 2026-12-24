@@ -19,7 +19,7 @@ ApplicationWindow {
     Material.foreground: theme.foreground
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
-    readonly property bool chromeOpen: help.opened || topBar.popupOpen || humDialog.opened
+    readonly property bool chromeOpen: help.opened || topBar.popupOpen || playPage.popupOpen || humDialog.opened
 
     // PC piano keys are an application event filter, so they also see key-up.
     // They stay off unless this is on and no popup is eating the keyboard.
@@ -120,6 +120,24 @@ ApplicationWindow {
         enabled: !win.chromeOpen && !backend.computerKeys
         onActivated: humDialog.open()
     }
+    Shortcut {
+        sequence: "["
+        context: Qt.WindowShortcut
+        enabled: !win.chromeOpen && backend.playlistActive
+        onActivated: backend.previousTrack()
+    }
+    Shortcut {
+        sequence: "]"
+        context: Qt.WindowShortcut
+        enabled: !win.chromeOpen && backend.playlistActive
+        onActivated: backend.nextTrack()
+    }
+    Shortcut {
+        sequence: "L"
+        context: Qt.WindowShortcut
+        enabled: !win.chromeOpen && !backend.computerKeys
+        onActivated: backend.toggleLoop()
+    }
 
     Item {
         anchors.fill: parent
@@ -141,7 +159,7 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 currentIndex: backend.view
 
-                PlayPage {}
+                PlayPage { id: playPage }
                 TrainPage {}
                 MidiPage {}
             }
@@ -191,6 +209,8 @@ ApplicationWindow {
                     { keys: "C", action: qsTr("Toggle PC piano keys") },
                     { keys: "O", action: qsTr("Cycle audio output") },
                     { keys: "H", action: qsTr("Hum or sing to MIDI") },
+                    { keys: "[  ]", action: qsTr("Previous track") + " / " + qsTr("Next track") },
+                    { keys: "L", action: qsTr("Toggle playlist loop") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") },
                     { keys: "A S D F G H J K L ;", action: qsTr("White keys from C4, when PC keys are on") },

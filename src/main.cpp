@@ -40,11 +40,24 @@ int main(int argc, char *argv[]) {
     QObject::connect(&translator, &Translator::changed, &backend, &Backend::retranslate);
 
     const QStringList arguments = app.arguments();
+    QString startupPlaylist;
+    bool startupDemo = false;
     for (int i = 1; i < arguments.size(); ++i) {
-        if (!arguments.at(i).startsWith('-')) {
-            backend.loadMidiFile(arguments.at(i));
+        const QString &arg = arguments.at(i);
+        if (arg == QLatin1String("--playlist") && i + 1 < arguments.size()) {
+            startupPlaylist = arguments.at(++i);
+        } else if (arg == QLatin1String("--demo")) {
+            startupDemo = true;
+        } else if (!arg.startsWith('-')) {
+            backend.loadMidiFile(arg);
             break;
         }
+    }
+    if (!startupPlaylist.isEmpty())
+        backend.startPlaylistByName(startupPlaylist, startupDemo);
+    else if (startupDemo) {
+        backend.setDemoMode(true);
+        backend.setPlaying(true);
     }
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);

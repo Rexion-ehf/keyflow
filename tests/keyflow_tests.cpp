@@ -1715,6 +1715,60 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
+
+    void playlistLoopsAndAdvances() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray body = QByteArray::fromHex("00903c408360803c0000ff2f00");
+        const QByteArray midi = smf(0, 480, {body});
+        for (const char *name : {"jingle.mid", "silent.mid"}) {
+            QFile f(dir.filePath(QString::fromLatin1(name)));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(midi);
+        }
+        QFile mf(dir.filePath(QStringLiteral("manifest.json")));
+        QVERIFY(mf.open(QIODevice::WriteOnly));
+        mf.write(R"([
+            {"group":"Christmas Piano Classics","title":"Jingle Bells","file":"jingle.mid"},
+            {"group":"Christmas Piano Classics","title":"Silent Night","file":"silent.mid"}
+        ])");
+        mf.close();
+
+        EnvVar midiDir("KEYFLOW_MIDI_DIR", dir.path().toUtf8());
+        Backend backend;
+        // Christmas playlist is promoted right after Single Song
+        QVERIFY(backend.playlistNames().size() >= 4);
+        QVERIFY(backend.playlistNames().at(1).contains(QStringLiteral("Christmas")));
+        QVERIFY(backend.startPlaylistByName(QStringLiteral("Christmas"), true));
+        QVERIFY(backend.playlistActive());
+        QVERIFY(backend.loopEnabled());
+        QVERIFY(backend.demoMode());
+        QVERIFY(backend.playing());
+        QCOMPARE(backend.songTitle(), QStringLiteral("Jingle Bells"));
+        QCOMPARE(backend.playlistPositionLabel(), QStringLiteral("1 / 2"));
+
+        // Finishing track 1 advances to track 2 automatically and keeps playing
+        backend.advanceBy(backend.songDuration() + 700.0);
+        QCOMPARE(backend.songTitle(), QStringLiteral("Silent Night"));
+        QCOMPARE(backend.playlistPositionLabel(), QStringLiteral("2 / 2"));
+        QVERIFY(backend.playing());
+
+        // Finishing track 2 loops back to track 1
+        backend.advanceBy(backend.songDuration() + 700.0);
+        QCOMPARE(backend.songTitle(), QStringLiteral("Jingle Bells"));
+        QCOMPARE(backend.playlistPositionLabel(), QStringLiteral("1 / 2"));
+        QVERIFY(backend.playing());
+
+        // Previous wraps to last track when loop is enabled
+        backend.previousTrack();
+        QCOMPARE(backend.songTitle(), QStringLiteral("Silent Night"));
+        QCOMPARE(backend.playlistPositionLabel(), QStringLiteral("2 / 2"));
+
+        // Turning off loop stops at the end of the last track
+        backend.setLoopEnabled(false);
+        backend.advanceBy(backend.songDuration() + 700.0);
+        QVERIFY(!backend.playing());
+    }
 };
 
 QTEST_MAIN(KeyflowTests)

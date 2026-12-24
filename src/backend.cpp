@@ -184,6 +184,7 @@ Backend::Backend(FilePicker *picker, QObject *parent)
         m_entries.append(entry);
     }
     scanLibrary();
+    rebuildPlaylists();
     applySong();
     nextDrill();
 }
@@ -262,6 +263,258 @@ QString Backend::songGroup() const {
     if (m_songIndex < 0 || m_songIndex >= m_entries.size())
         return {};
     return groupFor(m_entries.at(m_songIndex));
+}
+
+QStringList Backend::playlistNames() const {
+    QStringList names;
+    names << tr("Single Song");
+    for (const Playlist &pl : m_playlists) {
+        const QString label = pl.builtInAll ? tr("All Songs") : pl.name;
+        names << QStringLiteral("%1 (%2)").arg(label).arg(pl.songIndices.size());
+    }
+    return names;
+}
+
+QString Backend::playlistPositionLabel() const {
+    if (!playlistActive())
+        return {};
+    return QStringLiteral("%1 / %2").arg(m_playlistPos + 1).arg(m_playlistOrder.size());
+}
+
+void Backend::rebuildPlaylists() {
+    QString keepName;
+    bool keepAll = false;
+    if (m_playlistIndex > 0 && m_playlistIndex - 1 < m_playlists.size()) {
+        keepName = m_playlists.at(m_playlistIndex - 1).name;
+        keepAll = m_playlists.at(m_playlistIndex - 1).builtInAll;
+    }
+
+    QMap<QString, QVector<int>> byGroup;
+    QStringList groupOrder;
+    QVector<int> allIndices;
+    for (int i = 0; i < m_entries.size(); ++i) {
+        allIndices.append(i);
+        const QString grp = groupFor(m_entries.at(i));
+        if (!byGroup.contains(grp))
+            groupOrder << grp;
+        byGroup[grp].append(i);
+    }
+
+    auto rankGroup = [](const QString &g) -> int {
+        if (g.contains(QLatin1String("Christmas"), Qt::CaseInsensitive))
+            return 0;
+        if (g.contains(QLatin1String("Iceland"), Qt::CaseInsensitive))
+            return 1;
+        if (g.contains(QLatin1String("Modern"), Qt::CaseInsensitive))
+            return 2;
+        if (g.contains(QLatin1String("Movies"), Qt::CaseInsensitive))
+            return 3;
+        if (g.contains(QLatin1String("Vocaloid"), Qt::CaseInsensitive) || g.contains(QLatin1String("Miku"), Qt::CaseInsensitive))
+            return 4;
+        if (g.contains(QLatin1String("Dune"), Qt::CaseInsensitive))
+            return 5;
+        if (g.contains(QLatin1String("Commander Keen"), Qt::CaseInsensitive))
+            return 6;
+        if (g.contains(QLatin1String("Amstrad"), Qt::CaseInsensitive))
+            return 7;
+        if (g.contains(QLatin1String("Classical"), Qt::CaseInsensitive))
+            return 8;
+        return 20;
+    };
+    std::stable_sort(groupOrder.begin(), groupOrder.end(), [&](const QString &a, const QString &b) {
+        const int ra = rankGroup(a);
+        const int rb = rankGroup(b);
+        return ra != rb ? ra < rb : a.localeAwareCompare(b) < 0;
+    });
+
+    m_playlists.clear();
+    for (const QString &g : std::as_const(groupOrder)) {
+        Playlist pl;
+        pl.name = g;
+        pl.songIndices = byGroup.value(g);
+        m_playlists.append(pl);
+    }
+    if (!allIndices.isEmpty()) {
+        Playlist allPl;
+        allPl.name = QStringLiteral("All Songs");
+        allPl.songIndices = allIndices;
+        allPl.builtInAll = true;
+        m_playlists.append(allPl);
+    }
+
+    int nextIdx = 0;
+    if (keepAll) {
+        for (int i = 0; i < m_playlists.size(); ++i) {
+            if (m_playlists.at(i).builtInAll) {
+                nextIdx = i + 1;
+                break;
+            }
+        }
+    } else if (!keepName.isEmpty()) {
+        for (int i = 0; i < m_playlists.size(); ++i) {
+            if (m_playlists.at(i).name == keepName) {
+                nextIdx = i + 1;
+                break;
+            }
+        }
+    }
+    m_playlistIndex = nextIdx;
+    buildPlaylistOrder();
+    emit playlistChanged();
+}
+
+void Backend::buildPlaylistOrder() {
+    m_playlistOrder.clear();
+    m_playlistPos = 0;
+    if (m_playlistIndex <= 0 || m_playlistIndex - 1 >= m_playlists.size())
+        return;
+    m_playlistOrder = m_playlists.at(m_playlistIndex - 1).songIndices;
+    if (m_shuffleEnabled && m_playlistOrder.size() > 1) {
+        auto *rng = QRandomGenerator::global();
+        for (int i = m_playlistOrder.size() - 1; i > 0; --i) {
+            const int j = rng->bounded(i + 1);
+            std::swap(m_playlistOrder[i], m_playlistOrder[j]);
+        }
+    }
+    const int cur = m_playlistOrder.indexOf(m_songIndex);
+    if (cur >= 0)
+        m_playlistPos = cur;
+}
+
+void Backend::setPlaylistIndex(int index) {
+    index = qBound(0, index, m_playlists.size());
+    if (index == m_playlistIndex)
+        return;
+    const bool keepRunning = m_playing;
+    m_playlistIndex = index;
+    if (m_playlistIndex > 0)
+        m_loopEnabled = true;
+    buildPlaylistOrder();
+    if (playlistActive()) {
+        m_playlistPos = 0;
+        const int target = m_playlistOrder.first();
+        m_songIndex = target;
+        ensureLoaded(target);
+        applySong();
+        emit songsChanged();
+        if (keepRunning)
+            setPlaying(true);
+    }
+    emit playlistChanged();
+}
+
+void Backend::setLoopEnabled(bool on) {
+    if (m_loopEnabled == on)
+        return;
+    m_loopEnabled = on;
+    emit playlistChanged();
+}
+
+void Backend::setShuffleEnabled(bool on) {
+    if (m_shuffleEnabled == on)
+        return;
+    m_shuffleEnabled = on;
+    buildPlaylistOrder();
+    emit playlistChanged();
+}
+
+void Backend::toggleLoop() {
+    setLoopEnabled(!m_loopEnabled);
+}
+
+void Backend::toggleShuffle() {
+    setShuffleEnabled(!m_shuffleEnabled);
+}
+
+void Backend::stepPlaylist(int delta, bool keepRunning) {
+    if (!playlistActive()) {
+        if (m_loopEnabled) {
+            restart();
+            if (keepRunning)
+                setPlaying(true);
+        } else {
+            setPlaying(false);
+        }
+        return;
+    }
+    int next = m_playlistPos + delta;
+    if (next >= m_playlistOrder.size()) {
+        if (!m_loopEnabled) {
+            setPlaying(false);
+            return;
+        }
+        if (m_shuffleEnabled && m_playlistOrder.size() > 1) {
+            auto *rng = QRandomGenerator::global();
+            for (int i = m_playlistOrder.size() - 1; i > 0; --i) {
+                const int j = rng->bounded(i + 1);
+                std::swap(m_playlistOrder[i], m_playlistOrder[j]);
+            }
+        }
+        next = 0;
+    } else if (next < 0) {
+        next = m_loopEnabled ? (m_playlistOrder.size() - 1) : 0;
+    }
+    m_playlistPos = next;
+    const int target = m_playlistOrder.at(m_playlistPos);
+    m_songIndex = target;
+    ensureLoaded(target);
+    applySong();
+    emit songsChanged();
+    emit playlistChanged();
+    if (keepRunning)
+        setPlaying(true);
+}
+
+void Backend::nextTrack() {
+    stepPlaylist(1, m_playing || m_demoMode);
+}
+
+void Backend::previousTrack() {
+    stepPlaylist(-1, m_playing || m_demoMode);
+}
+
+bool Backend::startPlaylistByName(const QString &query, bool autoDemoPlay) {
+    const QString needle = query.trimmed();
+    if (needle.isEmpty())
+        return false;
+    int match = -1;
+    for (int i = 0; i < m_playlists.size(); ++i) {
+        const QString label = m_playlists.at(i).builtInAll ? tr("All Songs") : m_playlists.at(i).name;
+        if (label.compare(needle, Qt::CaseInsensitive) == 0
+            || m_playlists.at(i).name.compare(needle, Qt::CaseInsensitive) == 0) {
+            match = i + 1;
+            break;
+        }
+    }
+    if (match < 0) {
+        for (int i = 0; i < m_playlists.size(); ++i) {
+            const QString label = m_playlists.at(i).builtInAll ? tr("All Songs") : m_playlists.at(i).name;
+            if (label.contains(needle, Qt::CaseInsensitive)
+                || m_playlists.at(i).name.contains(needle, Qt::CaseInsensitive)) {
+                match = i + 1;
+                break;
+            }
+        }
+    }
+    if (match < 0)
+        return false;
+    m_playlistIndex = match;
+    m_loopEnabled = true;
+    buildPlaylistOrder();
+    if (!m_playlistOrder.isEmpty()) {
+        m_playlistPos = 0;
+        m_songIndex = m_playlistOrder.first();
+        ensureLoaded(m_songIndex);
+        applySong();
+        emit songsChanged();
+    }
+    emit playlistChanged();
+    if (autoDemoPlay) {
+        setView(0);
+        setDemoMode(true);
+        setPlaying(true);
+    }
+    return true;
 }
 
 QVariantList Backend::filteredSongs() const {
@@ -1252,6 +1505,7 @@ void Backend::hearDrill() {
 void Backend::retranslate() {
     emit songsChanged();
     emit songFilterChanged();
+    emit playlistChanged();
     emit feedbackChanged();
     emit waitingChanged();
     emit drillChanged();
@@ -1297,8 +1551,16 @@ void Backend::advanceBy(double musicalMs) {
         judgeMisses();
     emit songTimeChanged();
     updateTargets();
-    if (m_playing && m_durationMs > 0 && m_songTime > m_durationMs + 500)
-        setPlaying(false);
+    if (m_playing && m_durationMs > 0 && m_songTime > m_durationMs + 500) {
+        if (playlistActive()) {
+            stepPlaylist(1, true);
+        } else if (m_loopEnabled) {
+            restart();
+            setPlaying(true);
+        } else {
+            setPlaying(false);
+        }
+    }
 }
 
 void Backend::clockTick(double realMs) {
@@ -1479,6 +1741,7 @@ void Backend::adopt(const MidiSong &song, int builtIn, const QString &group) {
     entry.loaded = true;
     m_entries.append(entry);
     m_songIndex = m_entries.size() - 1;
+    rebuildPlaylists();
     applySong();
     emit songsChanged();
     emit songFilterChanged();
