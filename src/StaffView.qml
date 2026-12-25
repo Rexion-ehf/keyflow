@@ -30,6 +30,8 @@ Rectangle {
         Connections {
             target: backend
             function onDrillChanged() { canvas.requestPaint() }
+            function onHintChanged() { canvas.requestPaint() }
+            function onPressedNotesChanged() { canvas.requestPaint() }
         }
         Connections {
             target: theme
@@ -55,7 +57,11 @@ Rectangle {
         onPaint: {
             let ctx = getContext("2d")
             ctx.clearRect(0, 0, width, height)
-            let notes = backend.drillStaffNotes
+            let marks = backend.drillStaffMarks
+            let notes = []
+            for (let m = 0; m < marks.length; m++)
+                notes.push(marks[m].midi)
+            let wrongStaff = backend.drillStatusKind === "bad"
             let grand = backend.drillClef === "grand"
             let bass = backend.drillClef === "bass"
             let gap = Math.max(11, Math.min(16, height / (grand ? 16 : 10)))
@@ -128,14 +134,33 @@ Rectangle {
                 ctx.lineTo(x + 2, y + 2)
                 ctx.stroke()
             }
-            function drawNote(midi, x, bottomMidi, bottomY) {
+            function fingerFor(midi) {
+                let hints = backend.fingerHints
+                for (let i = 0; i < hints.length; i++) {
+                    if (hints[i].midi === midi)
+                        return hints[i]
+                }
+                return null
+            }
+            function drawNote(midi, x, bottomMidi, bottomY, state) {
                 let y = noteY(midi, bottomMidi, bottomY)
                 let rel = diatonic(midi) - diatonic(bottomMidi)
                 let head = Math.max(7, gap * 0.48)
+                let color = theme.accent
+                if (state === "held")
+                    color = theme.colors.green
+                else if (state === "wrong" || wrongStaff)
+                    color = theme.colors.red
                 drawLedgers(rel, x, bottomY)
                 if (isSharp(midi))
                     drawSharp(x - head * 2.6, y)
-                ctx.fillStyle = Geom.rgba(theme.accent, 1)
+                if (state === "held") {
+                    ctx.fillStyle = Geom.rgba(theme.colors.green, 0.28)
+                    ctx.beginPath()
+                    ctx.arc(x, y, head * 2.1, 0, Math.PI * 2)
+                    ctx.fill()
+                }
+                ctx.fillStyle = Geom.rgba(color, 1)
                 ctx.save()
                 ctx.translate(x, y)
                 ctx.rotate(-0.45)
@@ -144,7 +169,7 @@ Rectangle {
                 ctx.arc(0, 0, head, 0, Math.PI * 2)
                 ctx.fill()
                 ctx.restore()
-                ctx.strokeStyle = Geom.rgba(theme.accent, 1)
+                ctx.strokeStyle = Geom.rgba(color, 1)
                 ctx.lineWidth = Math.max(1.6, gap * 0.1)
                 ctx.beginPath()
                 if (rel < 4) {
@@ -155,6 +180,14 @@ Rectangle {
                     ctx.lineTo(x - head * 0.95, y + gap * 3.1)
                 }
                 ctx.stroke()
+                let hint = fingerFor(midi)
+                if (hint && hint.finger > 0) {
+                    ctx.fillStyle = Geom.rgba(theme.foreground, 1)
+                    ctx.font = "bold 12px sans-serif"
+                    ctx.textAlign = "center"
+                    ctx.textBaseline = "bottom"
+                    ctx.fillText(hint.label, x, y - head - 4)
+                }
             }
 
             if (grand || !bass)
@@ -167,12 +200,19 @@ Rectangle {
                 drawClef("bass", bassBottom)
 
             let x0 = Math.min(width * 0.42, 220)
-            for (let n = 0; n < notes.length; n++) {
-                let midi = notes[n]
+            for (let n = 0; n < marks.length; n++) {
+                let midi = marks[n].midi
                 let useBass = grand ? midi < 60 : bass
                 let bottomMidi = useBass ? 43 : 64
                 let bottomY = useBass ? bassBottom : trebleBottom
-                drawNote(midi, x0 + n * 36, bottomMidi, bottomY)
+                drawNote(midi, x0 + n * 36, bottomMidi, bottomY, marks[n].state)
+            }
+            if (backend.handPlacement.length > 0) {
+                ctx.fillStyle = Geom.rgba(theme.colors.cyan, 1)
+                ctx.font = "13px sans-serif"
+                ctx.textAlign = "left"
+                ctx.textBaseline = "top"
+                ctx.fillText(backend.handPlacement, 28, 8)
             }
         }
     }

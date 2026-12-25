@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 Item {
@@ -47,9 +48,19 @@ Item {
         }
     }
 
-    ColumnLayout {
+    Flickable {
+        id: flick
         anchors.fill: parent
-        anchors.margins: 12
+        contentWidth: width
+        contentHeight: column.implicitHeight + 24
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+
+    ColumnLayout {
+        id: column
+        x: 12
+        y: 12
+        width: flick.width - 24
         spacing: 8
 
         Label {
@@ -122,6 +133,93 @@ Item {
             text: qsTr("Send test chord")
             highlighted: true
             onClicked: backend.sendTestChord()
+        }
+
+        Label {
+            text: qsTr("Casio tone")
+            font.pixelSize: 16
+        }
+        Label {
+            text: qsTr("Bank Select MSB 0, then Program Change, from the CDP-S150 Tone List.")
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
+            font.pixelSize: 12
+            color: theme.colors.muted
+        }
+        ComboBox {
+            id: midiToneBox
+            objectName: "midiToneBox"
+            model: backend.toneNames
+            currentIndex: backend.toneIndex
+            Layout.preferredWidth: 240
+            Material.roundedScale: theme.radius
+            focusPolicy: Qt.NoFocus
+            onActivated: function (index) {
+                if (backend.toneIndex !== index)
+                    backend.toneIndex = index
+            }
+        }
+        RowLayout {
+            spacing: 8
+            Label {
+                text: qsTr("Band mode")
+                font.pixelSize: 13
+            }
+            Switch {
+                objectName: "bandSwitch"
+                checked: backend.bandMode
+                focusPolicy: Qt.NoFocus
+                onToggled: {
+                    if (backend.bandMode !== checked)
+                        backend.bandMode = checked
+                }
+            }
+            Label {
+                text: qsTr("Drums on PC synth")
+                font.pixelSize: 13
+            }
+            Switch {
+                objectName: "drumsPcSwitch"
+                checked: backend.drumsToPc
+                enabled: backend.bandMode
+                focusPolicy: Qt.NoFocus
+                onToggled: {
+                    if (backend.drumsToPc !== checked)
+                        backend.drumsToPc = checked
+                }
+            }
+        }
+        Label {
+            visible: backend.bandMode
+            text: qsTr("Training stays on the piano part. Other parts play on their own MIDI channels.")
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
+            font.pixelSize: 12
+            color: theme.colors.muted
+        }
+        Repeater {
+            model: backend.bandMode ? backend.bandParts : []
+            delegate: RowLayout {
+                required property var modelData
+                spacing: 8
+                Label {
+                    text: qsTr("Ch %1").arg(modelData.channel)
+                          + (modelData.pianoPart ? qsTr(" · piano part") : "")
+                    font.pixelSize: 12
+                    Layout.preferredWidth: 140
+                }
+                ComboBox {
+                    model: backend.toneNames
+                    currentIndex: modelData.toneIndex
+                    Layout.preferredWidth: 200
+                    font.pixelSize: 12
+                    Material.roundedScale: theme.radius
+                    focusPolicy: Qt.NoFocus
+                    onActivated: function (index) {
+                        backend.setPartTone(modelData.channelIndex, index)
+                    }
+                }
+            }
         }
         Label {
             objectName: "actionMessage"
@@ -234,6 +332,7 @@ Item {
             font.pixelSize: 12
             color: theme.colors.muted
         }
+    }
     }
 
     function pageText(n) {

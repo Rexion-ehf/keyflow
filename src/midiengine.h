@@ -6,6 +6,15 @@
 #include <QStringList>
 #include <QTimer>
 #include <QVariantList>
+#include <QVector>
+
+// One MIDI message Keyflow sent, or would have sent, to the keyboard.
+struct MidiOutEvent {
+    enum Kind { NoteOn, NoteOff, Control, Program } kind = NoteOn;
+    int channel = 0;
+    int data1 = 0;
+    int data2 = 0;
+};
 
 // ALSA sequencer client. Subscribes to the system announce port so a USB-MIDI
 // keyboard is connected when it appears, and reads events from the sequencer's
@@ -32,6 +41,15 @@ public:
     Q_INVOKABLE void sendNoteOn(int note, int velocity = 96);
     Q_INVOKABLE void sendNoteOff(int note);
     Q_INVOKABLE void sendTestChord();
+    void sendNoteOn(int channel, int note, int velocity);
+    void sendNoteOff(int channel, int note);
+    void sendControl(int channel, int cc, int value);
+    void sendProgram(int channel, int program);
+    void sendBankAndProgram(int channel, int bankMsb, int bankLsb, int program);
+    void sendAllNotesOff(int channel);
+    void resetKeyboard(int practiceToneIndex);
+    QVector<MidiOutEvent> outgoing() const { return m_outgoing; }
+    void clearOutgoing() { m_outgoing.clear(); }
 
 signals:
     void connectionChanged();
@@ -60,7 +78,8 @@ private:
     void connectDevice(const Device &device);
     void disconnectDevice();
     void readPending();
-    bool output(bool noteOn, int note, int velocity);
+    bool emitEvent(const MidiOutEvent &message);
+    bool output(bool noteOn, int channel, int note, int velocity);
 
     void *m_seq = nullptr;
     int m_clientId = -1;
@@ -78,4 +97,5 @@ private:
     int m_chordGeneration = 0;
     QFileSystemWatcher m_watch;
     QTimer m_watchDebounce;
+    QVector<MidiOutEvent> m_outgoing;
 };

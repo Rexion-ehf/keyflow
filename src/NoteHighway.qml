@@ -17,6 +17,7 @@ Canvas {
         target: backend
         function onSongTimeChanged() { canvas.requestPaint() }
         function onActiveNotesChanged() { canvas.requestPaint() }
+        function onHintChanged() { canvas.requestPaint() }
         function onKeyboardRangeChanged() { canvas.requestPaint() }
     }
     Connections {
@@ -85,6 +86,10 @@ Canvas {
                 ctx.clip()
                 ctx.fillText(note.name, center, (yTop + yBottom) / 2)
                 ctx.restore()
+            }
+            if (backend.drillShowHints && note.fingerLabel && yBottom - yTop > 22) {
+                ctx.fillStyle = Geom.rgba(theme.foreground, 0.95)
+                ctx.fillText(note.fingerLabel, center, yTop + 10)
             }
         }
     }

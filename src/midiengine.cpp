@@ -1,5 +1,7 @@
 #include "midiengine.h"
 
+#include "casiotone.h"
+
 #include <alsa/asoundlib.h>
 
 #include <algorithm>
@@ -67,11 +69,58 @@ QString MidiEngine::statusMessage() const {
 }
 
 void MidiEngine::sendNoteOn(int note, int velocity) {
-    output(true, note, velocity);
+    sendNoteOn(0, note, velocity);
 }
 
 void MidiEngine::sendNoteOff(int note) {
-    output(false, note, 0);
+    sendNoteOff(0, note);
+}
+
+void MidiEngine::sendNoteOn(int channel, int note, int velocity) {
+    output(true, channel, note, velocity);
+}
+
+void MidiEngine::sendNoteOff(int channel, int note) {
+    output(false, channel, note, 0);
+}
+
+void MidiEngine::sendControl(int channel, int cc, int value) {
+    MidiOutEvent message;
+    message.kind = MidiOutEvent::Control;
+    message.channel = qBound(0, channel, 15);
+    message.data1 = qBound(0, cc, 127);
+    message.data2 = qBound(0, value, 127);
+    emitEvent(message);
+}
+
+void MidiEngine::sendProgram(int channel, int program) {
+    MidiOutEvent message;
+    message.kind = MidiOutEvent::Program;
+    message.channel = qBound(0, channel, 15);
+    message.data1 = qBound(0, program, 127);
+    emitEvent(message);
+}
+
+void MidiEngine::sendBankAndProgram(int channel, int bankMsb, int bankLsb, int program) {
+    sendControl(channel, 0, bankMsb);
+    sendControl(channel, 32, bankLsb);
+    sendProgram(channel, program);
+}
+
+void MidiEngine::sendAllNotesOff(int channel) {
+    sendControl(channel, 123, 0);
+    sendControl(channel, 120, 0);
+}
+
+void MidiEngine::resetKeyboard(int practiceToneIndex) {
+    const CasioTone &tone = casioToneAt(practiceToneIndex);
+    for (int channel = 0; channel < 16; ++channel) {
+        sendAllNotesOff(channel);
+        sendControl(channel, 121, 0);
+        sendBankAndProgram(channel, 0, kCasioBankLsb, 0);
+    }
+    // Live playing stays on MIDI channel 1 with the tone the player picked.
+    sendBankAndProgram(0, tone.bankMsb, kCasioBankLsb, tone.program);
 }
 
 void MidiEngine::sendTestChord() {
@@ -318,23 +367,44 @@ void MidiEngine::readPending() {
     }
 }
 
-bool MidiEngine::output(bool noteOn, int note, int velocity) {
+bool MidiEngine::emitEvent(const MidiOutEvent &message) {
+    m_outgoing.append(message);
+    if (m_outgoing.size() > 4000)
+        m_outgoing.remove(0, m_outgoing.size() - 4000);
     auto *seq = seqOf(m_seq);
     if (!seq || !m_connected)
         return false;
-    note = qBound(0, note, 127);
-    velocity = qBound(0, velocity, 127);
     snd_seq_event_t event;
     snd_seq_ev_clear(&event);
     snd_seq_ev_set_source(&event, m_port);
     snd_seq_ev_set_subs(&event);
     snd_seq_ev_set_direct(&event);
-    if (noteOn)
-        snd_seq_ev_set_noteon(&event, 0, note, velocity);
-    else
-        snd_seq_ev_set_noteoff(&event, 0, note, 0);
+    const int channel = qBound(0, message.channel, 15);
+    switch (message.kind) {
+    case MidiOutEvent::NoteOn:
+        snd_seq_ev_set_noteon(&event, channel, qBound(0, message.data1, 127), qBound(0, message.data2, 127));
+        break;
+    case MidiOutEvent::NoteOff:
+        snd_seq_ev_set_noteoff(&event, channel, qBound(0, message.data1, 127), 0);
+        break;
+    case MidiOutEvent::Control:
+        snd_seq_ev_set_controller(&event, channel, qBound(0, message.data1, 127), qBound(0, message.data2, 127));
+        break;
+    case MidiOutEvent::Program:
+        snd_seq_ev_set_pgmchange(&event, channel, qBound(0, message.data1, 127));
+        break;
+    }
     if (snd_seq_event_output(seq, &event) < 0)
         return false;
     snd_seq_drain_output(seq);
     return true;
+}
+
+bool MidiEngine::output(bool noteOn, int channel, int note, int velocity) {
+    MidiOutEvent message;
+    message.kind = noteOn ? MidiOutEvent::NoteOn : MidiOutEvent::NoteOff;
+    message.channel = qBound(0, channel, 15);
+    message.data1 = qBound(0, note, 127);
+    message.data2 = qBound(0, velocity, 127);
+    return emitEvent(message);
 }

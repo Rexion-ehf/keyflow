@@ -8,7 +8,7 @@ Item {
     id: root
     implicitHeight: column.implicitHeight + 16
     readonly property bool popupOpen: songPopup.opened || deviceBox.popup.opened || difficultyBox.popup.opened
-            || outputBox.popup.opened
+            || outputBox.popup.opened || toneBox.popup.opened
     signal humRequested()
 
     function openSongSearch() {
@@ -214,6 +214,27 @@ Item {
                 onActivated: function (index) {
                     if (backend.outputMode !== index)
                         backend.outputMode = index
+                }
+            }
+
+            Label {
+                text: qsTr("Tone")
+                font.pixelSize: 13
+            }
+            ComboBox {
+                id: toneBox
+                objectName: "toneBox"
+                model: backend.toneNames
+                currentIndex: backend.toneIndex
+                Layout.minimumWidth: 148
+                Layout.preferredWidth: implicitWidth
+                Layout.maximumWidth: 200
+                font.pixelSize: 13
+                Material.roundedScale: theme.radius
+                focusPolicy: Qt.NoFocus
+                onActivated: function (index) {
+                    if (backend.toneIndex !== index)
+                        backend.toneIndex = index
                 }
             }
 

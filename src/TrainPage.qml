@@ -74,6 +74,12 @@ Item {
                 Layout.fillWidth: true
             }
             Label {
+                visible: backend.drillLoopLabel.length > 0
+                text: backend.drillLoopLabel
+                font.pixelSize: 13
+                color: theme.colors.cyan
+            }
+            Label {
                 visible: text.length > 0
                 text: backend.drillStatus
                 wrapMode: Text.WordWrap
@@ -94,6 +100,19 @@ Item {
                 AccentButton {
                     text: qsTr("Hear")
                     onClicked: backend.hearDrill()
+                }
+                AccentButton {
+                    objectName: "drillLoopButton"
+                    text: qsTr("Loop")
+                    highlighted: backend.drillLoop
+                    onClicked: backend.toggleDrillLoop()
+                }
+                AccentButton {
+                    objectName: "drillSetButton"
+                    text: qsTr("Set")
+                    highlighted: backend.drillLoopSet
+                    enabled: backend.drillLoop
+                    onClicked: backend.drillLoopSet = !backend.drillLoopSet
                 }
                 Item { Layout.fillWidth: true }
                 Label { text: qsTr("Hints"); font.pixelSize: 13 }

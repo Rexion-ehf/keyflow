@@ -6,7 +6,7 @@ import QtQuick.Layouts
 Item {
     id: page
     objectName: "playView"
-    readonly property bool popupOpen: playlistBox.popup.opened
+    readonly property bool popupOpen: playlistBox.popup.opened || handsBox.popup.opened
 
     function shown(n) {
         return translator.language.length >= 0 ? Number(n).toLocaleString(Qt.locale(), "f", 0) : ""
@@ -175,6 +175,87 @@ Item {
                 leftPadding: 8
                 rightPadding: 8
                 onClicked: backend.toggleShuffle()
+            }
+            AccentButton {
+                objectName: "bandButton"
+                text: qsTr("Band")
+                highlighted: backend.bandMode
+                leftPadding: 8
+                rightPadding: 8
+                onClicked: backend.toggleBandMode()
+            }
+            Label {
+                text: qsTr("Hands")
+                font.pixelSize: 12
+                color: theme.colors.muted
+            }
+            ComboBox {
+                id: handsBox
+                objectName: "handsBox"
+                model: [qsTr("Both hands"), qsTr("Left only"), qsTr("Right only")]
+                currentIndex: backend.demoHands
+                Layout.preferredWidth: 120
+                font.pixelSize: 12
+                Material.roundedScale: theme.radius
+                focusPolicy: Qt.NoFocus
+                onActivated: function (index) {
+                    if (backend.demoHands !== index)
+                        backend.demoHands = index
+                }
+            }
+            Label {
+                text: qsTr("Split")
+                font.pixelSize: 12
+                color: theme.colors.muted
+                visible: !backend.handsFromFile
+            }
+            Slider {
+                objectName: "splitSlider"
+                visible: !backend.handsFromFile
+                from: 36
+                to: 84
+                stepSize: 1
+                value: backend.splitPoint
+                Layout.preferredWidth: 80
+                focusPolicy: Qt.NoFocus
+                onMoved: backend.splitPoint = Math.round(value)
+            }
+            Label {
+                text: qsTr("Playback")
+                font.pixelSize: 12
+                color: theme.colors.muted
+            }
+            Slider {
+                id: volumeSlider
+                objectName: "volumeSlider"
+                from: 10
+                to: 100
+                stepSize: 1
+                value: backend.playbackVolume
+                Layout.preferredWidth: 90
+                focusPolicy: Qt.NoFocus
+                onMoved: backend.playbackVolume = Math.round(value)
+            }
+            Label {
+                text: qsTr("%1%").arg(page.shown(backend.playbackVolume))
+                font.pixelSize: 12
+                Layout.preferredWidth: 40
+            }
+            Label { text: qsTr("Hints"); font.pixelSize: 12; color: theme.colors.muted }
+            Switch {
+                objectName: "playHintsSwitch"
+                checked: backend.drillShowHints
+                focusPolicy: Qt.NoFocus
+                onToggled: {
+                    if (backend.drillShowHints !== checked)
+                        backend.drillShowHints = checked
+                }
+            }
+            Label {
+                visible: backend.handPlacement.length > 0
+                text: backend.handPlacement
+                font.pixelSize: 12
+                color: theme.colors.cyan
             }
             Item { Layout.fillWidth: true }
         }

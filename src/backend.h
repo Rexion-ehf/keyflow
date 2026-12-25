@@ -13,6 +13,8 @@
 #include <memory>
 
 #include "audiosynth.h"
+#include "casiotone.h"
+#include "fingering.h"
 #include "filepicker.h"
 #include "midiengine.h"
 #include "midifile.h"
@@ -75,16 +77,35 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList drillTargetNotes READ drillTargetNotes NOTIFY drillChanged)
     Q_PROPERTY(QVariantList drillRemainingNotes READ drillRemainingNotes NOTIFY drillChanged)
     Q_PROPERTY(QVariantList drillStaffNotes READ drillStaffNotes NOTIFY drillChanged)
+    Q_PROPERTY(QVariantList drillStaffMarks READ drillStaffMarks NOTIFY drillChanged)
+    Q_PROPERTY(QVariantList fingerHints READ fingerHints NOTIFY hintChanged)
+    Q_PROPERTY(QString handPlacement READ handPlacement NOTIFY hintChanged)
     Q_PROPERTY(QString drillClef READ drillClef NOTIFY drillChanged)
     Q_PROPERTY(bool drillShowHints READ drillShowHints WRITE setDrillShowHints NOTIFY drillChanged)
     Q_PROPERTY(bool drillSolved READ drillSolved NOTIFY drillChanged)
     Q_PROPERTY(int drillStreak READ drillStreak NOTIFY drillChanged)
     Q_PROPERTY(int drillSolvedCount READ drillSolvedCount NOTIFY drillChanged)
     Q_PROPERTY(double drillAvgMs READ drillAvgMs NOTIFY drillChanged)
+    Q_PROPERTY(bool drillLoop READ drillLoop WRITE setDrillLoop NOTIFY drillChanged)
+    Q_PROPERTY(bool drillLoopSet READ drillLoopSet WRITE setDrillLoopSet NOTIFY drillChanged)
+    Q_PROPERTY(int drillLoopCount READ drillLoopCount NOTIFY drillChanged)
+    Q_PROPERTY(double drillLoopAccuracy READ drillLoopAccuracy NOTIFY drillChanged)
+    Q_PROPERTY(QString drillLoopLabel READ drillLoopLabel NOTIFY drillChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY midiChanged)
     Q_PROPERTY(int outputMode READ outputMode WRITE setOutputMode NOTIFY outputModeChanged)
     Q_PROPERTY(bool pcAudioActive READ pcAudioActive NOTIFY outputModeChanged)
     Q_PROPERTY(bool midiOutputActive READ midiOutputActive NOTIFY outputModeChanged)
+    Q_PROPERTY(int toneIndex READ toneIndex WRITE setToneIndex NOTIFY toneChanged)
+    Q_PROPERTY(QString toneName READ toneName NOTIFY toneChanged)
+    Q_PROPERTY(QStringList toneNames READ toneNames CONSTANT)
+    Q_PROPERTY(bool bandMode READ bandMode WRITE setBandMode NOTIFY bandModeChanged)
+    Q_PROPERTY(bool drumsToPc READ drumsToPc WRITE setDrumsToPc NOTIFY bandModeChanged)
+    Q_PROPERTY(QVariantList bandParts READ bandParts NOTIFY bandModeChanged)
+    Q_PROPERTY(int pianoChannel READ pianoChannel NOTIFY songsChanged)
+    Q_PROPERTY(int playbackVolume READ playbackVolume WRITE setPlaybackVolume NOTIFY playbackChanged)
+    Q_PROPERTY(int demoHands READ demoHands WRITE setDemoHands NOTIFY playbackChanged)
+    Q_PROPERTY(int splitPoint READ splitPoint WRITE setSplitPoint NOTIFY playbackChanged)
+    Q_PROPERTY(bool handsFromFile READ handsFromFile NOTIFY songsChanged)
     Q_PROPERTY(QString deviceName READ deviceName NOTIFY midiChanged)
     Q_PROPERTY(QStringList availableDevices READ availableDevices NOTIFY midiChanged)
     Q_PROPERTY(int deviceIndex READ deviceIndex WRITE setDeviceIndex NOTIFY midiChanged)
@@ -134,7 +155,7 @@ public:
     double songDuration() const { return m_durationMs; }
     int difficulty() const { return m_difficulty; }
     void setDifficulty(int difficulty);
-    int rawNoteCount() const { return m_rawSong.notes.size(); }
+    int rawNoteCount() const { return m_trainingRaw.notes.size(); }
     int activeNoteCount() const { return m_song.notes.size(); }
     bool demoMode() const { return m_demoMode; }
     void setDemoMode(bool on);
@@ -178,6 +199,10 @@ public:
     QVariantList drillTargetNotes() const;
     QVariantList drillRemainingNotes() const;
     QVariantList drillStaffNotes() const;
+    QVariantList drillStaffMarks() const;
+    QVariantList fingerHints() const;
+    QString handPlacement() const;
+    QVector<FingerHint> currentFingerHints() const;
     QString drillClef() const;
     bool drillShowHints() const { return m_showHints; }
     void setDrillShowHints(bool on);
@@ -185,11 +210,37 @@ public:
     int drillStreak() const { return m_drillStreak; }
     int drillSolvedCount() const { return m_solvedCount; }
     double drillAvgMs() const;
+    bool drillLoop() const { return m_drillLoop; }
+    void setDrillLoop(bool on);
+    bool drillLoopSet() const { return m_drillLoopSet; }
+    void setDrillLoopSet(bool on);
+    int drillLoopCount() const { return m_drillLoopCount; }
+    double drillLoopAccuracy() const;
+    QString drillLoopLabel() const;
     bool connected() const { return m_midi.connected(); }
     int outputMode() const { return int(m_outputMode); }
     void setOutputMode(int mode);
     bool pcAudioActive() const { return pcAudioFor(m_midi.connected()); }
     bool midiOutputActive() const { return midiAudioFor(m_midi.connected()); }
+    int toneIndex() const { return m_toneIndex; }
+    void setToneIndex(int index);
+    QString toneName() const;
+    QStringList toneNames() const { return casioToneNames(); }
+    bool bandMode() const { return m_bandMode; }
+    void setBandMode(bool on);
+    bool drumsToPc() const { return m_drumsToPc; }
+    void setDrumsToPc(bool on);
+    QVariantList bandParts() const;
+    int pianoChannel() const { return m_pianoChannel; }
+    int playbackVolume() const { return m_playbackVolume; }
+    void setPlaybackVolume(int volume);
+    int demoHands() const { return m_demoHands; }
+    void setDemoHands(int hands);
+    int splitPoint() const { return m_splitPoint; }
+    void setSplitPoint(int midi);
+    bool handsFromFile() const { return m_rawSong.handsFromFile; }
+    QVector<MidiOutEvent> midiOutgoing() const { return m_midi.outgoing(); }
+    void clearMidiOutgoing() { m_midi.clearOutgoing(); }
     QUrl musicFontUrl() const;
     QString deviceName() const { return m_midi.deviceName(); }
     QStringList availableDevices() const { return m_midi.availableDevices(); }
@@ -218,6 +269,7 @@ public:
     Q_INVOKABLE void nextTrack();
     Q_INVOKABLE void previousTrack();
     Q_INVOKABLE void toggleLoop();
+    Q_INVOKABLE void toggleDrillLoop();
     Q_INVOKABLE void toggleShuffle();
     Q_INVOKABLE bool startPlaylistByName(const QString &query, bool autoDemoPlay = true);
     Q_INVOKABLE void toggleWaitMode();
@@ -232,6 +284,13 @@ public:
     Q_INVOKABLE bool loadMidiFile(const QString &path);
     Q_INVOKABLE void sendTestChord();
     Q_INVOKABLE void cycleOutputMode();
+    Q_INVOKABLE void cycleTone();
+    Q_INVOKABLE void toggleBandMode();
+    Q_INVOKABLE void cycleDemoHands();
+    Q_INVOKABLE void nudgePlaybackVolume(int delta);
+    Q_INVOKABLE bool setDemoHandsByName(const QString &name);
+    Q_INVOKABLE void setPartTone(int channel, int toneIndex);
+    Q_INVOKABLE bool setToneByName(const QString &name);
     Q_INVOKABLE void simulateNoteOn(int midi);
     Q_INVOKABLE void simulateNoteOff(int midi);
     Q_INVOKABLE void simulatePedal(int cc, int value);
@@ -270,6 +329,10 @@ signals:
     void drillChanged();
     void midiChanged();
     void outputModeChanged();
+    void toneChanged();
+    void bandModeChanged();
+    void playbackChanged();
+    void hintChanged();
     void statusChanged();
     void logChanged();
     void computerKeysChanged();
@@ -289,6 +352,13 @@ private:
         bool rightHand = true;
         int state = 0;
         int id = 0;
+        int channel = 0;
+        int velocity = 88;
+        int finger = 0;
+    };
+    struct SoundingNote {
+        int channel = 0;
+        int midi = 0;
     };
     struct Entry {
         MidiSong song;
@@ -327,6 +397,10 @@ private:
     QVector<int> expectedMidis() const;
     void failDrill();
     void solveDrill();
+    void restartLoopedDrill();
+    void rebuildDrillSet();
+    void loadDrillSetItem(int index);
+    QVector<int> scaleWithReturn(const QVector<int> &up) const;
     void logEvent(const QString &sourceKey, const QString &sourceName, const QString &kind, int midi, int velocity,
                   const QString &label = {});
     void applyPedal(int cc, int value, const QString &sourceKey, const QString &sourceName);
@@ -337,6 +411,24 @@ private:
     void releaseMidiOutput();
     void sendOutputNoteOn(int midi, int velocity);
     void sendOutputNoteOff(int midi);
+    void sendOutputNoteOn(int channel, int midi, int velocity);
+    void sendOutputNoteOff(int channel, int midi);
+    void sendPlaybackNoteOn(int channel, int midi, int velocity);
+    int scaledPlaybackVelocity(int velocity) const;
+    bool playerNote(const PlayNote &note) const;
+    bool demoPlaysNote(const PlayNote &note) const;
+    bool scoringActive() const;
+    void persistPlayback() const;
+    void restorePlayback();
+    void applyPlaybackMix();
+    bool wantsMidiOut() const;
+    void applyPracticeTone();
+    void applyBandPrograms();
+    void resetKeyboard();
+    void autoplayBand();
+    void silenceBand();
+    int toneForChannel(int channel) const;
+    MidiSong trainingSong(const MidiSong &raw) const;
     QString titleFor(const Entry &entry) const;
     QString describe(MidiError error) const;
     QString resolveAudio2Midi() const;
@@ -361,9 +453,23 @@ private:
     MidiEngine m_midi;
     AudioSynth m_synth;
     OutputMode m_outputMode = OutputMode::Auto;
+    int m_toneIndex = 0;
+    bool m_bandMode = false;
+    bool m_drumsToPc = false;
+    int m_pianoChannel = 0;
+    int m_partTone[16];
     int m_chordGeneration = 0;
     bool m_midiWasConnected = false;
-    QVector<int> m_midiSent;
+    QVector<SoundingNote> m_midiSent;
+    QVector<SoundingNote> m_bandSounding;
+    QVector<int> m_drumSounding;
+    QVector<char> m_bandNoteStarted;
+    QVector<char> m_drumNoteStarted;
+    int m_bandGeneration = 0;
+    int m_playbackVolume = 65;
+    int m_demoHands = 0;
+    int m_splitPoint = 60;
+    MidiSong m_trainingRaw;
     QTimer m_timer;
     QTimer m_flashTimer;
     QElapsedTimer m_clock;
@@ -426,6 +532,13 @@ private:
     int m_solvedCount = 0;
     double m_solveMsTotal = 0;
     int m_hearGeneration = 0;
+    bool m_drillLoop = false;
+    bool m_drillLoopSet = false;
+    int m_drillLoopCount = 0;
+    int m_drillLoopMisses = 0;
+    int m_drillSetIndex = 0;
+    QVector<QVector<int>> m_drillSet;
+    QVector<int> m_drillSetIds;
 
     bool m_readFailed = false;
     MidiError m_parseError = MidiError::Ok;
