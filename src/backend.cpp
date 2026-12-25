@@ -1907,13 +1907,13 @@ void Backend::rebuildDrillSet() {
         const int semis[] = {4, 5, 7, 3};
         for (int n = 0; n < 4; ++n) {
             m_drillSetIds.append(n);
-            m_drillSet.append({roots[n], roots[n] + semis[n]});
+            m_drillSet.append(QVector<int>{roots[n], roots[n] + semis[n]});
         }
     } else {
         int note = m_sequence.isEmpty() ? 60 : m_sequence.first();
         for (int n = 0; n < 4; ++n) {
             m_drillSetIds.append(note);
-            m_drillSet.append({note});
+            m_drillSet.append(QVector<int>{note});
             note = 60 + ((note - 60 + 2) % 12);
         }
     }

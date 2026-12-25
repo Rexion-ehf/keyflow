@@ -1483,7 +1483,13 @@ private slots:
         auto *chord = item(window->contentItem(), "testChordButton");
         QVERIFY(chord);
         QTRY_VERIFY(chord->isVisible() && chord->width() > 0 && chord->height() > 0);
-        const QPoint chordAt = chord->mapToScene(QPointF(chord->width() / 2, chord->height() / 2)).toPoint();
+        QPoint chordAt;
+        QTRY_VERIFY([&] {
+            const QPoint now = chord->mapToScene(QPointF(chord->width() / 2, chord->height() / 2)).toPoint();
+            const bool stable = now == chordAt && now.y() > 0;
+            chordAt = now;
+            return stable;
+        }());
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, chordAt);
         auto *action = item(window->contentItem(), "actionMessage");
         QVERIFY(action);
