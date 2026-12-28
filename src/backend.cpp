@@ -604,6 +604,10 @@ void Backend::setPlaying(bool on) {
         return;
     m_playing = on;
     if (on) {
+        // A finished song stays at the end with every note already marked.
+        // Play after that stop has to start over, or demo and practice do nothing.
+        if (m_durationMs > 0 && m_songTime >= m_durationMs)
+            restart();
         m_clock.restart();
         refreshWaiting();
         if (m_bandMode)
@@ -680,7 +684,9 @@ void Backend::setDemoMode(bool on) {
     if (!on)
         silenceDemo();
     refreshWaiting();
-    if (on && m_playing)
+    if (on && !m_playing)
+        setPlaying(true);
+    else if (on && m_playing)
         autoplayDemo();
     emit demoModeChanged();
     updateTargets();

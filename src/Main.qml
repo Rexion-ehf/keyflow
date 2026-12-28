@@ -233,7 +233,7 @@ ApplicationWindow {
                     { keys: "R", action: qsTr("Restart the song") },
                     { keys: "W", action: qsTr("Toggle Wait Mode") },
                     { keys: "D", action: qsTr("Toggle Demo Listen") },
-                    { keys: "1  2  3", action: qsTr("Play, Train, and MIDI views") },
+                    { keys: "1  2  3", action: qsTr("Practice, Train, and MIDI views") },
                     { keys: "N", action: qsTr("Next drill") },
                     { keys: "T", action: qsTr("Send a test chord") },
                     { keys: "C", action: qsTr("Toggle PC piano keys") },

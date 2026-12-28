@@ -1904,9 +1904,8 @@ private slots:
         QCOMPARE(backend.bandParts().size(), 2);
 
         backend.setWaitMode(false);
-        backend.setDemoMode(true);
         backend.clearMidiOutgoing();
-        backend.setPlaying(true);
+        backend.setDemoMode(true);
         backend.advanceBy(10);
         bool pianoOnCh1 = false;
         bool bassOnCh2 = false;
@@ -1996,9 +1995,8 @@ private slots:
         song.durationMs = 1000;
         song.notes = {{60, 0, 400, true, 0, 0, 100}};
         backend.loadSong(song);
-        backend.setDemoMode(true);
         backend.clearMidiOutgoing();
-        backend.setPlaying(true);
+        backend.setDemoMode(true);
         int demoVelocity = -1;
         for (const MidiOutEvent &event : backend.midiOutgoing()) {
             if (event.kind == MidiOutEvent::NoteOn && event.data1 == 60)
@@ -2050,6 +2048,34 @@ private slots:
         QCOMPARE(backend.hits(), 1);
         backend.setPlaying(false);
         backend.setDemoHands(0);
+    }
+
+    void playRestartsAFinishedSongAndDemoStartsDirectly() {
+        Backend backend;
+        MidiSong song;
+        song.durationMs = 800;
+        song.notes = {{60, 0, 300, true}, {64, 400, 300, true}};
+        backend.loadSong(song);
+        backend.setWaitMode(false);
+        backend.setDemoMode(true);
+        QVERIFY(backend.playing());
+        backend.advanceBy(2000);
+        QVERIFY(!backend.playing());
+        QVERIFY(backend.songTime() >= backend.songDuration());
+
+        backend.setPlaying(true);
+        QVERIFY(backend.playing());
+        QVERIFY(closeTo(backend.songTime(), 0, 0.01));
+        QCOMPARE(backend.activeNotes().at(0).toMap().value(QStringLiteral("state")).toString(),
+                 QStringLiteral("hit"));
+
+        backend.setPlaying(false);
+        backend.setDemoMode(false);
+        backend.restart();
+        backend.setDemoMode(true);
+        QVERIFY(backend.playing());
+        QVERIFY(backend.demoMode());
+        backend.setPlaying(false);
     }
 
     void trainStaffLightsHeldChordNotes() {
