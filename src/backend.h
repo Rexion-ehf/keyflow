@@ -35,6 +35,11 @@ class Backend : public QObject {
     Q_PROPERTY(int playlistIndex READ playlistIndex WRITE setPlaylistIndex NOTIFY playlistChanged)
     Q_PROPERTY(bool playlistActive READ playlistActive NOTIFY playlistChanged)
     Q_PROPERTY(bool loopEnabled READ loopEnabled WRITE setLoopEnabled NOTIFY playlistChanged)
+    Q_PROPERTY(bool songLoop READ songLoop WRITE setSongLoop NOTIFY songLoopChanged)
+    Q_PROPERTY(double loopStart READ loopStart NOTIFY songLoopChanged)
+    Q_PROPERTY(double loopEnd READ loopEnd NOTIFY songLoopChanged)
+    Q_PROPERTY(bool sectionLoop READ sectionLoop NOTIFY songLoopChanged)
+    Q_PROPERTY(int songLoopCount READ songLoopCount NOTIFY songLoopChanged)
     Q_PROPERTY(bool shuffleEnabled READ shuffleEnabled WRITE setShuffleEnabled NOTIFY playlistChanged)
     Q_PROPERTY(QString playlistPositionLabel READ playlistPositionLabel NOTIFY playlistChanged)
     Q_PROPERTY(double songDuration READ songDuration NOTIFY songsChanged)
@@ -149,6 +154,12 @@ public:
     bool playlistActive() const { return m_playlistIndex > 0 && !m_playlistOrder.isEmpty(); }
     bool loopEnabled() const { return m_loopEnabled; }
     void setLoopEnabled(bool on);
+    bool songLoop() const { return m_songLoop; }
+    void setSongLoop(bool on);
+    double loopStart() const { return m_loopStart; }
+    double loopEnd() const { return m_loopEnd; }
+    bool sectionLoop() const { return m_loopStart >= 0 && m_loopEnd > m_loopStart; }
+    int songLoopCount() const { return m_songLoopCount; }
     bool shuffleEnabled() const { return m_shuffleEnabled; }
     void setShuffleEnabled(bool on);
     QString playlistPositionLabel() const;
@@ -266,9 +277,14 @@ public:
 
     Q_INVOKABLE void togglePlaying();
     Q_INVOKABLE void restart();
+    void seekPractice(double timeMs);
     Q_INVOKABLE void nextTrack();
     Q_INVOKABLE void previousTrack();
     Q_INVOKABLE void toggleLoop();
+    Q_INVOKABLE void toggleSongLoop();
+    Q_INVOKABLE void setLoopPointA();
+    Q_INVOKABLE void setLoopPointB();
+    Q_INVOKABLE void clearSectionLoop();
     Q_INVOKABLE void toggleDrillLoop();
     Q_INVOKABLE void toggleShuffle();
     Q_INVOKABLE bool startPlaylistByName(const QString &query, bool autoDemoPlay = true);
@@ -311,6 +327,7 @@ signals:
     void songsChanged();
     void songFilterChanged();
     void playlistChanged();
+    void songLoopChanged();
     void difficultyChanged();
     void songTimeChanged();
     void demoModeChanged();
@@ -482,6 +499,10 @@ private:
     QVector<int> m_playlistOrder;
     int m_playlistPos = 0;
     bool m_loopEnabled = false;
+    bool m_songLoop = false;
+    double m_loopStart = -1;
+    double m_loopEnd = -1;
+    int m_songLoopCount = 0;
     bool m_shuffleEnabled = false;
     int m_songIndex = 0;
     QString m_songFilter;

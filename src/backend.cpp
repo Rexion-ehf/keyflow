@@ -433,6 +433,65 @@ void Backend::toggleLoop() {
     setLoopEnabled(!m_loopEnabled);
 }
 
+void Backend::setSongLoop(bool on) {
+    if (m_songLoop == on)
+        return;
+    m_songLoop = on;
+    if (!on)
+        m_songLoopCount = 0;
+    emit songLoopChanged();
+}
+
+void Backend::toggleSongLoop() {
+    setSongLoop(!m_songLoop);
+}
+
+void Backend::setLoopPointA() {
+    m_loopStart = m_songTime;
+    if (m_loopEnd >= 0 && m_loopEnd <= m_loopStart)
+        m_loopEnd = -1;
+    emit songLoopChanged();
+}
+
+void Backend::setLoopPointB() {
+    m_loopEnd = m_songTime;
+    if (m_loopStart < 0)
+        m_loopStart = 0;
+    if (m_loopEnd <= m_loopStart)
+        m_loopEnd = m_loopStart + 250;
+    m_songLoop = true;
+    emit songLoopChanged();
+}
+
+void Backend::clearSectionLoop() {
+    m_loopStart = -1;
+    m_loopEnd = -1;
+    emit songLoopChanged();
+}
+
+void Backend::seekPractice(double timeMs) {
+    silenceDemo();
+    silenceBand();
+    m_bandNoteStarted.clear();
+    m_drumNoteStarted.clear();
+    m_songTime = qMax(0.0, timeMs);
+    for (PlayNote &note : m_notes) {
+        if (note.startMs + 0.0001 >= m_songTime)
+            note.state = 0;
+    }
+    emit songTimeChanged();
+    emit activeNotesChanged();
+    if (m_playing) {
+        m_clock.restart();
+        refreshWaiting();
+        if (m_demoMode)
+            autoplayDemo();
+        if (m_bandMode)
+            autoplayBand();
+    }
+    updateTargets();
+}
+
 void Backend::toggleDrillLoop() {
     setDrillLoop(!m_drillLoop);
 }
@@ -2100,8 +2159,20 @@ void Backend::advanceBy(double musicalMs) {
     emit songTimeChanged();
     emit hintChanged();
     updateTargets();
+    if (m_playing && sectionLoop() && m_songTime >= m_loopEnd) {
+        ++m_songLoopCount;
+        emit songLoopChanged();
+        seekPractice(m_loopStart);
+        return;
+    }
     if (m_playing && m_durationMs > 0 && m_songTime > m_durationMs + 500) {
-        if (playlistActive()) {
+        // Repeating the current song wins over advancing the playlist.
+        if (m_songLoop) {
+            ++m_songLoopCount;
+            emit songLoopChanged();
+            restart();
+            setPlaying(true);
+        } else if (playlistActive()) {
             stepPlaylist(1, true);
         } else if (m_loopEnabled) {
             restart();
@@ -2428,6 +2499,10 @@ void Backend::applySong() {
         }
     }
     m_songTime = 0;
+    m_loopStart = -1;
+    m_loopEnd = -1;
+    m_songLoopCount = 0;
+    emit songLoopChanged();
     m_hits = 0;
     m_wrong = 0;
     m_streak = 0;

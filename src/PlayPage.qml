@@ -59,6 +59,40 @@ Item {
                 highlighted: backend.demoMode
                 onClicked: backend.toggleDemoMode()
             }
+            AccentButton {
+                objectName: "repeatSongButton"
+                text: qsTr("Repeat song")
+                highlighted: backend.songLoop
+                onClicked: backend.toggleSongLoop()
+            }
+            AccentButton {
+                objectName: "loopAButton"
+                text: qsTr("Set A")
+                leftPadding: 8
+                rightPadding: 8
+                onClicked: backend.setLoopPointA()
+            }
+            AccentButton {
+                objectName: "loopBButton"
+                text: qsTr("Set B")
+                leftPadding: 8
+                rightPadding: 8
+                onClicked: backend.setLoopPointB()
+            }
+            AccentButton {
+                objectName: "clearLoopButton"
+                text: qsTr("Clear A-B")
+                visible: backend.sectionLoop || backend.loopStart >= 0
+                leftPadding: 8
+                rightPadding: 8
+                onClicked: backend.clearSectionLoop()
+            }
+            Label {
+                visible: backend.songLoop
+                text: qsTr("Repeat %1").arg(page.shown(backend.songLoopCount))
+                font.pixelSize: 12
+                color: theme.colors.cyan
+            }
             Label { text: qsTr("Hits") + " " + page.shown(backend.hits); font.pixelSize: 13 }
             Label { text: qsTr("Wrong") + " " + page.shown(backend.wrongCount); font.pixelSize: 13 }
             Label { text: qsTr("Streak") + " " + page.shown(backend.streak); font.pixelSize: 13 }
@@ -162,7 +196,7 @@ Item {
             }
             AccentButton {
                 objectName: "loopButton"
-                text: qsTr("Loop")
+                text: qsTr("Loop playlist")
                 highlighted: backend.loopEnabled
                 leftPadding: 8
                 rightPadding: 8
@@ -310,6 +344,34 @@ Item {
                         onClicked: backend.clearHarmonyInfo()
                     }
                 }
+            }
+        }
+
+        Item {
+            id: timeline
+            Layout.fillWidth: true
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.preferredHeight: 10
+            Rectangle {
+                anchors.fill: parent
+                radius: 4
+                color: theme.colors.selection
+            }
+            Rectangle {
+                visible: backend.sectionLoop && backend.songDuration > 0
+                x: parent.width * backend.loopStart / backend.songDuration
+                width: parent.width * (backend.loopEnd - backend.loopStart) / backend.songDuration
+                height: parent.height
+                radius: 4
+                color: theme.colors.cyan
+                opacity: 0.55
+            }
+            Rectangle {
+                width: backend.songDuration > 0 ? parent.width * Math.min(1, backend.songTime / backend.songDuration) : 0
+                height: parent.height
+                radius: 4
+                color: theme.accent
             }
         }
 

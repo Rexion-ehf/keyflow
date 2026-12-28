@@ -2078,6 +2078,43 @@ private slots:
         backend.setPlaying(false);
     }
 
+    void repeatSongRestartsAndSectionLoopReturnsToA() {
+        Backend backend;
+        MidiSong song;
+        song.durationMs = 1000;
+        song.notes = {{60, 0, 200, true}, {64, 400, 200, true}, {67, 800, 150, true}};
+        backend.loadSong(song);
+        backend.setWaitMode(false);
+        backend.setDemoMode(true);
+        backend.setSongLoop(true);
+        QVERIFY(backend.songLoop());
+        backend.advanceBy(1800);
+        QVERIFY(backend.playing());
+        QVERIFY(backend.songTime() < backend.songDuration());
+        QCOMPARE(backend.songLoopCount(), 1);
+        QCOMPARE(backend.activeNotes().at(0).toMap().value(QStringLiteral("state")).toString(),
+                 QStringLiteral("hit"));
+
+        backend.setPlaying(false);
+        backend.restart();
+        backend.setPlaying(true);
+        QVERIFY(backend.playing());
+        backend.advanceBy(450);
+        backend.setLoopPointA();
+        backend.advanceBy(400);
+        backend.setLoopPointB();
+        QVERIFY(backend.sectionLoop());
+        const double start = backend.loopStart();
+        backend.advanceBy(400);
+        QVERIFY(closeTo(backend.songTime(), start, 1.0));
+        QVERIFY(backend.songLoopCount() >= 1);
+        backend.clearSectionLoop();
+        QVERIFY(!backend.sectionLoop());
+        backend.setPlaying(false);
+        backend.setSongLoop(false);
+        backend.setDemoMode(false);
+    }
+
     void trainStaffLightsHeldChordNotes() {
         Backend backend;
         backend.setView(1);
