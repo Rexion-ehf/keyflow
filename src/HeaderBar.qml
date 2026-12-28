@@ -36,7 +36,7 @@ Item {
             spacing: 8
 
             AccentButton {
-                text: qsTr("Play")
+                text: qsTr("Practice")
                 highlighted: backend.view === 0
                 onClicked: backend.view = 0
             }

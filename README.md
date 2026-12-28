@@ -12,7 +12,7 @@ Five songs are built in. Keyflow also loads `.mid` and `.midi` files from `~/.lo
 
 Import Audio transcribes MP3, WAV, FLAC, OGG, M4A, or Opus through `audio2midi` and adds the result to the library. Hum / Sing (`H`) records from the microphone or desktop audio with `pw-record`, then transcribes humming or singing into MIDI with a detected key, tempo, and recommended chords.
 
-Demo Listen plays the song for you, including through a connected keyboard. With Hands set to Both, jam along without Wait Mode or scoring. Left only or Right only (`M`, or `--hands left`) plays that hand and leaves the other hand as guide notes, with Wait Mode, scoring, and difficulty still applied to the hand you play. Keyflow uses separate left/right tracks or channels when the file has them (as piano-midi.de files usually do) and otherwise splits at middle C. The Split slider moves that point when the file has one piano track.
+The Practice, Train, and MIDI buttons only change the view. The Play button, or Space, starts and pauses the song. Play after a song has finished starts it again from the beginning. Demo Listen plays the song for you, including through a connected keyboard. Turning Demo on starts playback if the song is stopped. With Hands set to Both, jam along without Wait Mode or scoring. Left only or Right only (`M`, or `--hands left`) plays that hand and leaves the other hand as guide notes, with Wait Mode, scoring, and difficulty still applied to the hand you play. Keyflow uses separate left/right tracks or channels when the file has them (as piano-midi.de files usually do) and otherwise splits at middle C. The Split slider moves that point when the file has one piano track.
 
 The Playback slider sets how loud demo and band accompaniment are. The default is 65%. Demo notes used to go out at the file's velocity, often with several notes at once, and Both output also sounded the PC synth, so the song sat louder than live Casio playing. Playback volume scales those demo and accompaniment velocities, and in band mode it also sets CC7 on the accompaniment channels. Notes you play yourself keep their own velocity, and MIDI channel 1 stays at CC7 127. `-` and `=` nudge the slider. The value is remembered between runs. `--volume 50` sets it at launch.
 
@@ -65,7 +65,7 @@ keyflow --train-loop
 | R | Restart the song |
 | W | Toggle Wait Mode |
 | D | Toggle Demo Listen |
-| 1 2 3 | Play, Train, and MIDI views |
+| 1 2 3 | Practice, Train, and MIDI views |
 | N | Next drill |
 | T | Send a test chord |
 | C | Toggle PC piano keys |
