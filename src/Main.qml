@@ -245,6 +245,7 @@ ApplicationWindow {
                     { keys: "H", action: qsTr("Hum or sing to MIDI") },
                     { keys: "[  ]", action: qsTr("Previous track") + " / " + qsTr("Next track") },
                     { keys: "L", action: qsTr("Toggle playlist loop") + " / " + qsTr("Toggle train loop") },
+                    { keys: "—", action: qsTr("Repeat song, Set A, Set B, and Clear A-B are Practice buttons") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") },
                     { keys: "A S D F G H J K L ;", action: qsTr("White keys from C4, when PC keys are on") },

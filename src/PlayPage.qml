@@ -93,42 +93,7 @@ Item {
                 font.pixelSize: 12
                 color: theme.colors.cyan
             }
-            Label { text: qsTr("Hits") + " " + page.shown(backend.hits); font.pixelSize: 13 }
-            Label { text: qsTr("Wrong") + " " + page.shown(backend.wrongCount); font.pixelSize: 13 }
-            Label { text: qsTr("Streak") + " " + page.shown(backend.streak); font.pixelSize: 13 }
-            Label {
-                text: qsTr("Accuracy") + " " + qsTr("%1%").arg(page.shown(Math.round(backend.accuracyPercent)))
-                font.pixelSize: 13
-                elide: Text.ElideRight
-                Layout.fillWidth: true
-                Layout.minimumWidth: 72
-            }
-            Label {
-                objectName: "noteCount"
-                text: backend.activeNoteCount === backend.rawNoteCount
-                      ? qsTr("%1 notes").arg(page.shown(backend.activeNoteCount))
-                      : qsTr("%1 / %2 notes").arg(page.shown(backend.activeNoteCount)).arg(page.shown(backend.rawNoteCount))
-                font.pixelSize: 13
-                color: theme.colors.muted
-            }
-            PedalPill {
-                objectName: "softPill"
-                label: qsTr("Soft")
-                lit: backend.softDown
-            }
-            PedalPill {
-                objectName: "sostPill"
-                label: qsTr("Sost")
-                lit: backend.sostenutoDown
-            }
-            PedalPill {
-                objectName: "sustainPill"
-                label: qsTr("Sustain")
-                lit: backend.sustainDown
-                detail: backend.sustainValue > 0 && backend.sustainValue < 127
-                        ? qsTr("%1%").arg(page.shown(Math.round(backend.sustainValue * 100 / 127)))
-                        : ""
-            }
+            Item { Layout.fillWidth: true }
             Rectangle {
                 visible: backend.waitingForKeys
                 implicitWidth: waitLabel.implicitWidth + 16
@@ -150,6 +115,58 @@ Item {
             Layout.fillWidth: true
             Layout.leftMargin: 8
             Layout.rightMargin: 8
+            spacing: 10
+
+            Label { text: qsTr("Hits") + " " + page.shown(backend.hits); font.pixelSize: 13 }
+            Label { text: qsTr("Wrong") + " " + page.shown(backend.wrongCount); font.pixelSize: 13 }
+            Label { text: qsTr("Streak") + " " + page.shown(backend.streak); font.pixelSize: 13 }
+            Label {
+                text: qsTr("Accuracy") + " " + qsTr("%1%").arg(page.shown(Math.round(backend.accuracyPercent)))
+                font.pixelSize: 13
+            }
+            Label {
+                objectName: "noteCount"
+                text: backend.activeNoteCount === backend.rawNoteCount
+                      ? qsTr("%1 notes").arg(page.shown(backend.activeNoteCount))
+                      : qsTr("%1 / %2 notes").arg(page.shown(backend.activeNoteCount)).arg(page.shown(backend.rawNoteCount))
+                font.pixelSize: 13
+                color: theme.colors.muted
+            }
+            Item { Layout.fillWidth: true }
+            Label { text: qsTr("Hints"); font.pixelSize: 12; color: theme.colors.muted }
+            Switch {
+                objectName: "playHintsSwitch"
+                checked: backend.drillShowHints
+                focusPolicy: Qt.NoFocus
+                onToggled: {
+                    if (backend.drillShowHints !== checked)
+                        backend.drillShowHints = checked
+                }
+            }
+            PedalPill {
+                objectName: "softPill"
+                label: qsTr("Soft")
+                lit: backend.softDown
+            }
+            PedalPill {
+                objectName: "sostPill"
+                label: qsTr("Sost")
+                lit: backend.sostenutoDown
+            }
+            PedalPill {
+                objectName: "sustainPill"
+                label: qsTr("Sustain")
+                lit: backend.sustainDown
+                detail: backend.sustainValue > 0 && backend.sustainValue < 127
+                        ? qsTr("%1%").arg(page.shown(Math.round(backend.sustainValue * 100 / 127)))
+                        : ""
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
             spacing: 8
 
             Label {
@@ -162,8 +179,8 @@ Item {
                 objectName: "playlistBox"
                 model: backend.playlistNames
                 currentIndex: backend.playlistIndex
-                Layout.preferredWidth: 260
-                Layout.maximumWidth: 320
+                Layout.preferredWidth: 200
+                Layout.maximumWidth: 260
                 font.pixelSize: 12
                 Material.roundedScale: theme.radius
                 focusPolicy: Qt.NoFocus
@@ -275,21 +292,13 @@ Item {
                 font.pixelSize: 12
                 Layout.preferredWidth: 40
             }
-            Label { text: qsTr("Hints"); font.pixelSize: 12; color: theme.colors.muted }
-            Switch {
-                objectName: "playHintsSwitch"
-                checked: backend.drillShowHints
-                focusPolicy: Qt.NoFocus
-                onToggled: {
-                    if (backend.drillShowHints !== checked)
-                        backend.drillShowHints = checked
-                }
-            }
             Label {
                 visible: backend.handPlacement.length > 0
                 text: backend.handPlacement
                 font.pixelSize: 12
                 color: theme.colors.cyan
+                elide: Text.ElideRight
+                Layout.maximumWidth: 180
             }
             Item { Layout.fillWidth: true }
         }

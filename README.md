@@ -4,7 +4,13 @@
 
 # Keyflow
 
-![Keyflow practicing Ode to Joy, waiting for C3 and E4](screenshots/keyflow.png)
+![Practice with Play, Repeat song, and an A-B loop on the timeline](screenshots/keyflow.png)
+
+![Train chord with held notes in green and finger-number hints](screenshots/train.png)
+
+![MIDI page with the Casio tone control and band mode](screenshots/midi.png)
+
+Current version: 0.2.0. See [CHANGELOG.md](CHANGELOG.md). `keyflow --version` prints the same number.
 
 Keyflow is a piano practice app for the Casio CDP-S150 and any class-compliant USB-MIDI keyboard. Notes fall toward the keys. Wait Mode holds the song at the hit line until you play the notes that are due, and grades each one Perfect, Good, Early, Late, Miss, or Wrong Note. Four drills cover note sight-reading, chords, scales, and intervals. The on-screen keyboard and the PC keys do the same job as the Casio when no keyboard is plugged in.
 
@@ -49,6 +55,7 @@ In Train, each staff note turns green and glows while that correct key is held, 
 
 ```
 keyflow --help
+keyflow --version
 keyflow --tone organ
 keyflow --band --demo song.mid
 keyflow --playlist Christmas --demo --band
@@ -75,10 +82,11 @@ keyflow --train-loop
 | M | Cycle demo hands |
 | - = | Playback volume down or up |
 | L | Toggle playlist loop, or train loop in Train |
+| — | Repeat song, Set A, Set B, and Clear A-B are Practice buttons |
 | H | Hum or sing to MIDI |
 | ? | Show or hide the shortcuts |
 | Q | Quit |
 | A S D F G H J K L ; | White keys from C4, when PC keys are on |
 | W E T Y U O P | Black keys, when PC keys are on |
 
-While PC keys are on, W, D, T, H, and O are piano keys. Wait Mode, Demo, the test chord, Hum / Sing, and audio output stay on the buttons. Press `?` in the app for the same list.
+While PC keys are on, W, D, T, H, and O are piano keys. Wait Mode, Demo, the test chord, Hum / Sing, and audio output stay on the buttons. Repeat song and the A-B buttons sit next to Play. Press `?` in the app for the same list.
