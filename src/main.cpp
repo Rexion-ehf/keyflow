@@ -18,6 +18,10 @@
 #include "theme.h"
 #include "translator.h"
 
+#ifndef KEYFLOW_VERSION
+#define KEYFLOW_VERSION "0.2.0"
+#endif
+
 static void printHelp() {
     const QByteArray text =
         "Keyflow — piano practice with falling notes and a USB-MIDI keyboard.\n"
@@ -36,6 +40,7 @@ static void printHelp() {
         "                    In demo mode, play both hands or only one hand\n"
         "  --split N         Hand split MIDI note when the file has one piano track\n"
         "  --train-loop      Start Train with Loop on, so the same drill repeats\n"
+        "  --version         Show the version\n"
         "  --help            Show this help\n";
     fwrite(text.constData(), 1, size_t(text.size()), stdout);
 }
@@ -46,11 +51,16 @@ int main(int argc, char *argv[]) {
             printHelp();
             return 0;
         }
+        if (qstrcmp(argv[i], "--version") == 0) {
+            const QByteArray text = QByteArray("keyflow ") + KEYFLOW_VERSION + "\n";
+            fwrite(text.constData(), 1, size_t(text.size()), stdout);
+            return 0;
+        }
     }
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("keyflow");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion(KEYFLOW_VERSION);
 
     // Matches the window to keyflow.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
@@ -151,6 +161,34 @@ int main(int argc, char *argv[]) {
         const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split('x');
         if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()); window && size.size() == 2)
             window->resize(size[0].toInt(), size[1].toInt());
+        // KEYFLOW_LOOK_SETUP stages the real window for a documentation shot:
+        // practice-loop, train-chord, or midi-band. It is ignored unless a
+        // screenshot path is set.
+        const QString setup = qEnvironmentVariable("KEYFLOW_LOOK_SETUP");
+        if (setup == QLatin1String("practice-loop")) {
+            backend.setView(0);
+            backend.setWaitMode(false);
+            backend.setDemoMode(true);
+            backend.setSongLoop(true);
+            backend.setPlaying(false);
+            backend.seekPractice(2800);
+            backend.setLoopPointA();
+            backend.seekPractice(7200);
+            backend.setLoopPointB();
+            backend.seekPractice(4800);
+        } else if (setup == QLatin1String("train-chord")) {
+            backend.setView(1);
+            backend.setDrillMode(QStringLiteral("chords"));
+            backend.setDrillLoop(true);
+            backend.setDrillShowHints(true);
+            const QVariantList notes = backend.drillTargetNotes();
+            for (int i = 0; i + 1 < notes.size(); ++i)
+                backend.simulateNoteOn(notes.at(i).toInt());
+        } else if (setup == QLatin1String("midi-band")) {
+            backend.setView(2);
+            backend.setToneByName(QStringLiteral("organ"));
+            backend.setBandMode(true);
+        }
         const QStringList keys = qEnvironmentVariable("OMARCHY_LOOK_KEYS").split(' ', Qt::SkipEmptyParts);
         for (int i = 0; i < keys.size(); ++i) {
             QTimer::singleShot(800 + i * 300, &app, [&engine, key = QKeySequence(keys[i])] {
