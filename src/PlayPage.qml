@@ -288,6 +288,25 @@ Item {
                 }
             }
             Label {
+                text: qsTr("Hand span")
+                font.pixelSize: 12
+                color: theme.colors.muted
+            }
+            ComboBox {
+                id: handSpanBox
+                objectName: "handSpanBox"
+                model: [qsTr("Small"), qsTr("Medium"), qsTr("Large")]
+                currentIndex: backend.handSpan
+                Layout.preferredWidth: 100
+                font.pixelSize: 12
+                Material.roundedScale: theme.radius
+                focusPolicy: Qt.NoFocus
+                onActivated: function (index) {
+                    if (backend.handSpan !== index)
+                        backend.handSpan = index
+                }
+            }
+            Label {
                 text: qsTr("Split")
                 font.pixelSize: 12
                 color: theme.colors.muted

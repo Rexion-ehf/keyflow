@@ -17,6 +17,7 @@ struct MidiNote {
     int track = 0;
     int finger = 0; // 1-5 when a lyric/text finger was present or later assigned
     bool fingerFromFile = false;
+    bool roll = false; // chord cannot be held inside the hand-span limit
 };
 
 enum class MidiError {

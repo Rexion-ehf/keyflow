@@ -110,6 +110,7 @@ class Backend : public QObject {
     Q_PROPERTY(int playbackVolume READ playbackVolume WRITE setPlaybackVolume NOTIFY playbackChanged)
     Q_PROPERTY(int demoHands READ demoHands WRITE setDemoHands NOTIFY playbackChanged)
     Q_PROPERTY(int splitPoint READ splitPoint WRITE setSplitPoint NOTIFY playbackChanged)
+    Q_PROPERTY(int handSpan READ handSpan WRITE setHandSpan NOTIFY playbackChanged)
     Q_PROPERTY(bool handsFromFile READ handsFromFile NOTIFY songsChanged)
     Q_PROPERTY(QString deviceName READ deviceName NOTIFY midiChanged)
     Q_PROPERTY(QStringList availableDevices READ availableDevices NOTIFY midiChanged)
@@ -249,6 +250,8 @@ public:
     void setDemoHands(int hands);
     int splitPoint() const { return m_splitPoint; }
     void setSplitPoint(int midi);
+    int handSpan() const { return m_handSpan; }
+    void setHandSpan(int span);
     bool handsFromFile() const { return m_rawSong.handsFromFile; }
     QVector<MidiOutEvent> midiOutgoing() const { return m_midi.outgoing(); }
     void clearMidiOutgoing() { m_midi.clearOutgoing(); }
@@ -372,6 +375,7 @@ private:
         int channel = 0;
         int velocity = 88;
         int finger = 0;
+        bool roll = false;
     };
     struct SoundingNote {
         int channel = 0;
@@ -489,6 +493,7 @@ private:
     int m_playbackVolume = 65;
     int m_demoHands = 0;
     int m_splitPoint = 60;
+    int m_handSpan = 1;
     MidiSong m_trainingRaw;
     QTimer m_timer;
     QTimer m_flashTimer;

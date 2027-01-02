@@ -110,14 +110,116 @@ FingerHint noteFingering(int midi, bool rightHand) {
     return makeHint(midi, rightHand ? 1 : 5, rightHand);
 }
 
+int handSpanSemitones(int handSpan) {
+    if (handSpan <= 0)
+        return 12;
+    if (handSpan >= 2)
+        return 16;
+    return 14;
+}
+
+static bool soundingAt(const MidiNote &note, double timeMs) {
+    return note.startMs <= timeMs + 0.01 && note.startMs + note.durationMs > timeMs + 0.01;
+}
+
+void repairHandSpans(MidiSong &song, int maxSpan) {
+    maxSpan = qBound(12, maxSpan, 16);
+    for (MidiNote &note : song.notes)
+        note.roll = false;
+
+    QVector<double> onsets;
+    for (const MidiNote &note : song.notes) {
+        bool seen = false;
+        for (double onset : onsets) {
+            if (qAbs(onset - note.startMs) <= 20.0) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen)
+            onsets.append(note.startMs);
+    }
+    std::sort(onsets.begin(), onsets.end());
+
+    for (double onset : onsets) {
+        for (int hand = 0; hand < 2; ++hand) {
+            const bool right = hand == 1;
+            auto spanOf = [&](bool whichRight) {
+                int low = 128;
+                int high = -1;
+                for (const MidiNote &note : song.notes) {
+                    if (note.rightHand != whichRight || !soundingAt(note, onset))
+                        continue;
+                    low = qMin(low, note.midi);
+                    high = qMax(high, note.midi);
+                }
+                return high < 0 ? 0 : high - low;
+            };
+            auto otherBusy = [&]() {
+                for (const MidiNote &note : song.notes) {
+                    if (note.rightHand == right || !soundingAt(note, onset))
+                        continue;
+                    return true;
+                }
+                return false;
+            };
+
+            if (spanOf(right) <= maxSpan)
+                continue;
+
+            if (!song.handsFromFile && !otherBusy()) {
+                // Move current-onset outer notes to the free hand until the
+                // held shape fits. A note that started earlier stays put.
+                bool moved = true;
+                while (spanOf(right) > maxSpan && moved) {
+                    moved = false;
+                    int pick = -1;
+                    for (int i = 0; i < song.notes.size(); ++i) {
+                        const MidiNote &note = song.notes.at(i);
+                        if (note.rightHand != right || !soundingAt(note, onset))
+                            continue;
+                        if (qAbs(note.startMs - onset) > 20.0)
+                            continue;
+                        if (pick < 0)
+                            pick = i;
+                        else if (right ? note.midi < song.notes.at(pick).midi
+                                       : note.midi > song.notes.at(pick).midi)
+                            pick = i;
+                    }
+                    if (pick < 0)
+                        break;
+                    song.notes[pick].rightHand = !right;
+                    if (!song.notes[pick].fingerFromFile)
+                        song.notes[pick].finger = 0;
+                    moved = true;
+                }
+            }
+
+            if (spanOf(right) > maxSpan) {
+                for (MidiNote &note : song.notes) {
+                    if (note.rightHand == right && soundingAt(note, onset)
+                        && qAbs(note.startMs - onset) <= 20.0)
+                        note.roll = true;
+                }
+            }
+        }
+    }
+}
+
 void applySongFingering(MidiSong &song) {
+    struct Held {
+        int midi = 0;
+        int finger = 0;
+        double endMs = 0;
+    };
     struct HandState {
         int lastMidi = -1;
         int lastFinger = 0;
+        QVector<Held> held;
     };
     HandState hands[2];
-    // Walk in time order. File fingers stay. Otherwise keep the hand in a
-    // five-note window and cross the thumb when the line moves past it.
+    // Walk in time order. File fingers stay when that finger is free.
+    // A finger already holding another key is not reused.
     QVector<int> order;
     for (int i = 0; i < song.notes.size(); ++i)
         order.append(i);
@@ -126,6 +228,53 @@ void applySongFingering(MidiSong &song) {
             return song.notes.at(a).startMs < song.notes.at(b).startMs;
         return song.notes.at(a).midi < song.notes.at(b).midi;
     });
+
+    auto releaseEnded = [](HandState &state, double timeMs) {
+        for (int i = state.held.size() - 1; i >= 0; --i) {
+            if (state.held.at(i).endMs <= timeMs + 0.01)
+                state.held.removeAt(i);
+        }
+    };
+    auto fingerBusy = [](const HandState &state, int finger, int midi) {
+        for (const Held &held : state.held) {
+            if (held.finger == finger && held.midi != midi)
+                return true;
+        }
+        return false;
+    };
+    auto hold = [](HandState &state, const MidiNote &note) {
+        state.held.append({note.midi, note.finger, note.startMs + note.durationMs});
+        state.lastMidi = note.midi;
+        state.lastFinger = note.finger;
+    };
+    auto freeFinger = [&](const HandState &state, bool right, int midi, int preferred) {
+        if (preferred >= 1 && preferred <= 5 && !fingerBusy(state, preferred, midi))
+            return preferred;
+        int best = 0;
+        int bestDist = 99;
+        for (int finger = 1; finger <= 5; ++finger) {
+            if (fingerBusy(state, finger, midi))
+                continue;
+            // Thumb stays off a distant key while the hand is already holding notes.
+            if (finger == 1 && !state.held.isEmpty() && state.lastMidi >= 0
+                && qAbs(midi - state.lastMidi) > 7)
+                continue;
+            const int dist = qAbs(finger - preferred);
+            if (best == 0 || dist < bestDist) {
+                best = finger;
+                bestDist = dist;
+            }
+        }
+        if (best == 0) {
+            for (int finger = 1; finger <= 5; ++finger) {
+                if (!fingerBusy(state, finger, midi))
+                    return finger;
+            }
+            return qBound(1, preferred, 5);
+        }
+        Q_UNUSED(right);
+        return best;
+    };
 
     int i = 0;
     while (i < order.size()) {
@@ -136,6 +285,8 @@ void applySongFingering(MidiSong &song) {
             ++i;
         }
         for (int hand = 0; hand < 2; ++hand) {
+            HandState &state = hands[hand];
+            releaseEnded(state, start);
             QVector<int> group;
             for (int index : chord) {
                 if (song.notes.at(index).rightHand == (hand == 1))
@@ -147,7 +298,8 @@ void applySongFingering(MidiSong &song) {
                 return song.notes.at(a).midi < song.notes.at(b).midi;
             });
             const bool right = hand == 1;
-            if (group.size() >= 2) {
+            const bool holding = !state.held.isEmpty();
+            if (!holding && group.size() >= 2) {
                 QVector<int> pitches;
                 bool allFiled = true;
                 for (int index : group) {
@@ -163,39 +315,40 @@ void applySongFingering(MidiSong &song) {
                             note.finger = shaped.at(g).finger;
                     }
                 }
-                hands[hand].lastMidi = song.notes.at(group.last()).midi;
-                hands[hand].lastFinger = song.notes.at(group.last()).finger;
+                for (int index : group)
+                    hold(state, song.notes.at(index));
                 continue;
             }
-            MidiNote &note = song.notes[group.first()];
-            if (note.finger > 0) {
-                hands[hand].lastMidi = note.midi;
-                hands[hand].lastFinger = note.finger;
-                continue;
-            }
-            HandState &state = hands[hand];
-            int finger = right ? 1 : 5;
-            if (state.lastMidi >= 0) {
-                const int delta = note.midi - state.lastMidi;
-                if (delta == 0)
-                    finger = state.lastFinger;
-                else if (right) {
-                    finger = state.lastFinger + (delta > 0 ? 1 : -1);
-                    if (finger > 5)
-                        finger = 1; // thumb under
-                    if (finger < 1)
-                        finger = 3;
-                } else {
-                    finger = state.lastFinger + (delta > 0 ? -1 : 1);
-                    if (finger < 1)
-                        finger = 5;
-                    if (finger > 5)
-                        finger = 3;
+            for (int index : group) {
+                MidiNote &note = song.notes[index];
+                int preferred = note.finger;
+                if (preferred <= 0) {
+                    preferred = right ? 1 : 5;
+                    if (state.lastMidi >= 0) {
+                        const int delta = note.midi - state.lastMidi;
+                        if (delta == 0)
+                            preferred = state.lastFinger;
+                        else if (right) {
+                            preferred = state.lastFinger + (delta > 0 ? 1 : -1);
+                            if (preferred > 5)
+                                preferred = 1;
+                            if (preferred < 1)
+                                preferred = 3;
+                        } else {
+                            preferred = state.lastFinger + (delta > 0 ? -1 : 1);
+                            if (preferred < 1)
+                                preferred = 5;
+                            if (preferred > 5)
+                                preferred = 3;
+                        }
+                    }
                 }
+                if (note.fingerFromFile && note.finger > 0 && !fingerBusy(state, note.finger, note.midi))
+                    preferred = note.finger;
+                else
+                    note.finger = freeFinger(state, right, note.midi, preferred);
+                hold(state, note);
             }
-            note.finger = qBound(1, finger, 5);
-            state.lastMidi = note.midi;
-            state.lastFinger = note.finger;
         }
     }
 }

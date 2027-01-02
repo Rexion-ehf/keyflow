@@ -2,6 +2,16 @@
 
 All notable changes to Keyflow are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.2] - 2027-01-02
+
+### Fixed
+
+- Hand assignment now counts notes that are still sounding and keeps each hand within a playable span. A left-hand stretch such as F#2, C#3, F#3, and A#3 moves the outer note to the free hand. If the other hand cannot take it, or the file already named the hands, the chord is marked with a roll. One finger is not given two keys that are held at the same time.
+
+### Added
+
+- Hand span setting in Practice: Small, Medium, or Large (12, 14, or 16 semitones). The default is Medium. The choice is remembered between runs.
+
 ## [0.2.1] - 2027-01-02
 
 ### Fixed

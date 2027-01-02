@@ -2197,6 +2197,101 @@ private slots:
         QCOMPARE(backend.drillStatusKind(), QStringLiteral("bad"));
     }
 
+    void handSpanMovesAnImpossibleLeftHandChord() {
+        MidiSong song;
+        song.durationMs = 2000;
+        // F#2, C#3, F#3, A#3 together: a major tenth, wider than a ninth.
+        const int pitches[] = {42, 49, 54, 58};
+        for (int midi : pitches) {
+            MidiNote note;
+            note.midi = midi;
+            note.startMs = 0;
+            note.durationMs = 800;
+            note.rightHand = false;
+            song.notes.append(note);
+        }
+        MidiNote later;
+        later.midi = 56; // G#3, while the earlier left-hand notes are still down
+        later.startMs = 400;
+        later.durationMs = 300;
+        later.rightHand = false;
+        song.notes.append(later);
+
+        repairHandSpans(song, 14);
+        applySongFingering(song);
+
+        int leftLow = 128;
+        int leftHigh = -1;
+        bool movedOuter = false;
+        for (const MidiNote &note : song.notes) {
+            if (note.startMs > 0)
+                continue;
+            if (note.midi == 58)
+                movedOuter = note.rightHand;
+            if (!note.rightHand) {
+                leftLow = qMin(leftLow, note.midi);
+                leftHigh = qMax(leftHigh, note.midi);
+            }
+            QVERIFY(!note.roll);
+        }
+        QVERIFY(movedOuter);
+        QVERIFY(leftHigh - leftLow <= 14);
+
+        // One finger never holds two keys at once.
+        for (int i = 0; i < song.notes.size(); ++i) {
+            for (int j = i + 1; j < song.notes.size(); ++j) {
+                const MidiNote &a = song.notes.at(i);
+                const MidiNote &b = song.notes.at(j);
+                if (a.rightHand != b.rightHand || a.finger != b.finger || a.midi == b.midi)
+                    continue;
+                const bool overlap = a.startMs < b.startMs + b.durationMs && b.startMs < a.startMs + a.durationMs;
+                QVERIFY(!overlap);
+            }
+        }
+
+        MidiSong chord;
+        chord.notes = {
+            {60, 0, 500, true},
+            {64, 0, 500, true},
+            {67, 0, 500, true},
+            {48, 0, 500, false},
+            {55, 0, 500, false},
+        };
+        repairHandSpans(chord, 14);
+        applySongFingering(chord);
+        for (const MidiNote &note : chord.notes) {
+            QVERIFY(!note.roll);
+            if (note.midi >= 60)
+                QVERIFY(note.rightHand);
+            else
+                QVERIFY(!note.rightHand);
+        }
+        QCOMPARE(chord.notes.at(0).finger, 1);
+        QCOMPARE(chord.notes.at(1).finger, 3);
+        QCOMPARE(chord.notes.at(2).finger, 5);
+        QCOMPARE(chord.notes.at(3).finger, 5);
+        QCOMPARE(chord.notes.at(4).finger, 1);
+
+        MidiSong octave;
+        octave.notes = {{48, 0, 400, false}, {60, 0, 400, false}};
+        repairHandSpans(octave, 14);
+        QVERIFY(!octave.notes.at(0).rightHand);
+        QVERIFY(!octave.notes.at(1).rightHand);
+        QVERIFY(!octave.notes.at(0).roll);
+
+        MidiSong named;
+        named.handsFromFile = true;
+        named.notes = song.notes;
+        for (MidiNote &note : named.notes)
+            note.rightHand = false;
+        repairHandSpans(named, 14);
+        for (const MidiNote &note : named.notes) {
+            if (note.startMs == 0)
+                QVERIFY(!note.rightHand);
+        }
+        QVERIFY(named.notes.at(0).roll);
+    }
+
     void fingeringHintsFollowTheHintsSwitch() {
         QCOMPARE(fingerFromText(QStringLiteral("3")), 3);
         QCOMPARE(fingerFromText(QStringLiteral("R2")), 2);
