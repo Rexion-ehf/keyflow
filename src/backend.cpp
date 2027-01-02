@@ -780,6 +780,9 @@ void Backend::restart() {
         refreshWaiting();
         if (m_bandMode)
             applyBandPrograms();
+        else
+            applyPracticeTone();
+        applyPlaybackMix();
         if (m_demoMode)
             autoplayDemo();
         if (m_bandMode)
@@ -1205,6 +1208,19 @@ int Backend::scaledPlaybackVelocity(int velocity) const {
     return qBound(1, qRound(velocity * m_playbackVolume / 100.0), 127);
 }
 
+int Backend::playbackCc() const {
+    return qBound(1, qRound(127.0 * m_playbackVolume / 100.0), 127);
+}
+
+int Backend::playbackChannel(int fileChannel) const {
+    // Channel 1 is reserved for notes the player sends (PC keys, test chord).
+    // The Casio's own keyboard is a separate local part, but channel-1 CC7
+    // would still change any note Keyflow sends back on that channel.
+    if (!m_bandMode || fileChannel == 0)
+        return m_bandMode ? 15 : 1;
+    return qBound(0, fileChannel, 15);
+}
+
 void Backend::sendPlaybackNoteOn(int channel, int midi, int velocity) {
     sendOutputNoteOn(channel, midi, scaledPlaybackVelocity(velocity));
 }
@@ -1255,6 +1271,7 @@ void Backend::setToneIndex(int index) {
         applyBandPrograms();
     else
         applyPracticeTone();
+    applyPlaybackMix();
     emit toneChanged();
 }
 
@@ -1300,20 +1317,36 @@ void Backend::restorePlayback() {
 void Backend::applyPlaybackMix() {
     if (!wantsMidiOut())
         return;
-    // Channel 1 stays at full CC7 so notes the player sends back to the Casio
-    // keep their own velocity. Demo notes on channel 1 are velocity-scaled.
+    // The CDP-S150 receives CC7 (volume) and CC11 (expression) on MIDI
+    // channels 1-16. Those messages change Group B, the external MIDI parts.
+    // The keyboard's own piano tone is Group A and is not addressed here.
+    // Channel 1 stays at full level because PC keys and the test chord use it.
     m_midi.sendControl(0, 7, 127);
-    if (!m_bandMode)
-        return;
-    const int cc = qBound(1, qRound(127.0 * m_playbackVolume / 100.0), 127);
+    m_midi.sendControl(0, 11, 127);
+    const int cc = playbackCc();
     bool used[16] = {};
-    for (const MidiNote &note : m_rawSong.notes) {
-        if (note.channel >= 0 && note.channel < 16)
-            used[note.channel] = true;
+    if (!m_bandMode) {
+        used[playbackChannel(0)] = true;
+    } else {
+        for (const MidiNote &note : m_rawSong.notes) {
+            if (note.channel >= 0 && note.channel < 16)
+                used[playbackChannel(note.channel)] = true;
+        }
     }
     for (int ch = 1; ch < 16; ++ch) {
-        if (used[ch])
-            m_midi.sendControl(ch, 7, cc);
+        if (!used[ch])
+            continue;
+        m_midi.sendControl(ch, 7, cc);
+        m_midi.sendControl(ch, 11, cc);
+    }
+}
+
+void Backend::restoreFullVolume() {
+    if (!wantsMidiOut())
+        return;
+    for (int ch = 0; ch < 16; ++ch) {
+        m_midi.sendControl(ch, 7, 127);
+        m_midi.sendControl(ch, 11, 127);
     }
 }
 
@@ -1398,8 +1431,10 @@ void Backend::setPartTone(int channel, int toneIndex) {
     if (m_partTone[channel] == toneIndex)
         return;
     m_partTone[channel] = toneIndex;
-    if (m_bandMode && m_playing)
+    if (m_bandMode && m_playing) {
         applyBandPrograms();
+        applyPlaybackMix();
+    }
     emit bandModeChanged();
 }
 
@@ -1454,6 +1489,8 @@ void Backend::applyPracticeTone() {
         return;
     const CasioTone &tone = casioToneAt(m_toneIndex);
     m_midi.sendBankAndProgram(0, tone.bankMsb, kCasioBankLsb, tone.program);
+    if (!m_bandMode)
+        m_midi.sendBankAndProgram(playbackChannel(0), tone.bankMsb, kCasioBankLsb, tone.program);
 }
 
 void Backend::applyBandPrograms() {
@@ -1467,8 +1504,9 @@ void Backend::applyBandPrograms() {
     for (int ch = 0; ch < 16; ++ch) {
         if (!used[ch])
             continue;
+        const int out = playbackChannel(ch);
         const CasioTone &tone = casioToneAt(toneForChannel(ch));
-        m_midi.sendBankAndProgram(ch, tone.bankMsb, kCasioBankLsb, tone.program);
+        m_midi.sendBankAndProgram(out, tone.bankMsb, kCasioBankLsb, tone.program);
     }
 }
 
@@ -1476,6 +1514,7 @@ void Backend::resetKeyboard() {
     if (!wantsMidiOut())
         return;
     m_midi.resetKeyboard(m_toneIndex);
+    restoreFullVolume();
 }
 
 MidiSong Backend::trainingSong(const MidiSong &raw) const {
@@ -2346,9 +2385,9 @@ void Backend::autoplayDemo() {
             continue;
         note.state = 1;
         flashed.append(note.midi);
-        const int channel = m_bandMode ? note.channel : 0;
+        const int channel = playbackChannel(m_bandMode ? note.channel : 0);
         sendPlaybackNoteOn(channel, note.midi, note.velocity);
-        m_demoSounding.append(note.midi);
+        m_demoSounding.append({channel, note.midi});
         const int midi = note.midi;
         const int generation = m_demoGeneration;
         const int holdMs = qMax(1, qRound(note.durationMs / m_tempoScale));
@@ -2356,7 +2395,12 @@ void Backend::autoplayDemo() {
             if (generation != m_demoGeneration)
                 return;
             sendOutputNoteOff(channel, midi);
-            m_demoSounding.removeOne(midi);
+            for (int i = 0; i < m_demoSounding.size(); ++i) {
+                if (m_demoSounding.at(i).channel == channel && m_demoSounding.at(i).midi == midi) {
+                    m_demoSounding.removeAt(i);
+                    break;
+                }
+            }
         });
     }
     if (flashed.isEmpty())
@@ -2370,10 +2414,10 @@ void Backend::autoplayDemo() {
 
 void Backend::silenceDemo() {
     ++m_demoGeneration;
-    const QVector<int> sounding = m_demoSounding;
+    const QVector<SoundingNote> sounding = m_demoSounding;
     m_demoSounding.clear();
-    for (int midi : sounding)
-        sendOutputNoteOff(m_bandMode ? m_pianoChannel : 0, midi);
+    for (const SoundingNote &note : sounding)
+        sendOutputNoteOff(note.channel, note.midi);
 }
 
 void Backend::autoplayBand() {
@@ -2391,8 +2435,9 @@ void Backend::autoplayBand() {
             m_synth.noteOn(midi, scaledPlaybackVelocity(velocity));
             m_drumSounding.append(midi);
         } else {
-            sendPlaybackNoteOn(channel, midi, velocity);
-            m_bandSounding.append({channel, midi});
+            const int out = playbackChannel(channel);
+            sendPlaybackNoteOn(out, midi, velocity);
+            m_bandSounding.append({out, midi});
         }
         const int holdMs = qMax(1, qRound(durationMs / m_tempoScale));
         QTimer::singleShot(holdMs, this, [this, channel, midi, drums, generation] {
@@ -2402,9 +2447,10 @@ void Backend::autoplayBand() {
                 m_synth.noteOff(midi);
                 m_drumSounding.removeOne(midi);
             } else {
-                sendOutputNoteOff(channel, midi);
+                const int out = playbackChannel(channel);
+                sendOutputNoteOff(out, midi);
                 for (int i = 0; i < m_bandSounding.size(); ++i) {
-                    if (m_bandSounding.at(i).channel == channel && m_bandSounding.at(i).midi == midi) {
+                    if (m_bandSounding.at(i).channel == out && m_bandSounding.at(i).midi == midi) {
                         m_bandSounding.removeAt(i);
                         break;
                     }

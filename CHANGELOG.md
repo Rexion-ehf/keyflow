@@ -2,6 +2,17 @@
 
 All notable changes to Keyflow are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - 2027-01-02
+
+### Fixed
+
+- Playback volume now changes the Casio demo and band backing. Pipe Organ and other tones that ignore velocity were stuck at one level because the slider only scaled note velocity, and non-band demo notes stayed on MIDI channel 1 at CC7 127. Backing now plays on a separate channel, and the slider sends CC7 and CC11 on that channel, including while the song is playing and after a tone change. Channel 1 and the Casio's local keyboard stay at full volume. Stop and quit restore full volume.
+
+### Changed
+
+- In Practice, the Hints switch sits at the right end of the score row.
+- The Playback slider is about three times longer, with a larger handle that is easier to grab from the piano bench.
+
 ## [0.2.0] - 2026-12-31
 
 ### Added

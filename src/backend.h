@@ -438,6 +438,9 @@ private:
     void persistPlayback() const;
     void restorePlayback();
     void applyPlaybackMix();
+    void restoreFullVolume();
+    int playbackChannel(int fileChannel) const;
+    int playbackCc() const;
     bool wantsMidiOut() const;
     void applyPracticeTone();
     void applyBandPrograms();
@@ -511,7 +514,7 @@ private:
     int m_difficulty = 3;
     bool m_demoMode = false;
     int m_demoGeneration = 0;
-    QVector<int> m_demoSounding;
+    QVector<SoundingNote> m_demoSounding;
     QVector<PlayNote> m_notes;
     int m_nextId = 1;
     double m_songTime = 0;
