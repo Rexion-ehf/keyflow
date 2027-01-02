@@ -19,7 +19,7 @@
 #include "translator.h"
 
 #ifndef KEYFLOW_VERSION
-#define KEYFLOW_VERSION "0.2.1"
+#define KEYFLOW_VERSION "0.2.2"
 #endif
 
 static void printHelp() {

@@ -91,6 +91,10 @@ Canvas {
                 ctx.fillStyle = Geom.rgba(theme.foreground, 0.95)
                 ctx.fillText(note.fingerLabel, center, yTop + 10)
             }
+            if (note.roll && yBottom - yTop > 14) {
+                ctx.fillStyle = Geom.rgba(theme.colors.yellow, 0.95)
+                ctx.fillText("~", center, yBottom - 10)
+            }
         }
     }
 }

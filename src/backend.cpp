@@ -864,6 +864,7 @@ QVariantList Backend::activeNotes() const {
         map.insert(QStringLiteral("name"), noteName(note.midi));
         map.insert(QStringLiteral("id"), note.id);
         map.insert(QStringLiteral("finger"), note.finger);
+        map.insert(QStringLiteral("roll"), note.roll);
         map.insert(QStringLiteral("fingerLabel"), note.finger > 0
                        ? QString(note.rightHand ? QLatin1String("R") : QLatin1String("L")) + QString::number(note.finger)
                        : QString());
@@ -1305,6 +1306,7 @@ void Backend::persistPlayback() const {
     settings.setValue(QStringLiteral("playbackVolume"), m_playbackVolume);
     settings.setValue(QStringLiteral("demoHands"), m_demoHands);
     settings.setValue(QStringLiteral("splitPoint"), m_splitPoint);
+    settings.setValue(QStringLiteral("handSpan"), m_handSpan);
 }
 
 void Backend::restorePlayback() {
@@ -1312,6 +1314,7 @@ void Backend::restorePlayback() {
     m_playbackVolume = qBound(10, settings.value(QStringLiteral("playbackVolume"), 65).toInt(), 100);
     m_demoHands = qBound(0, settings.value(QStringLiteral("demoHands"), 0).toInt(), 2);
     m_splitPoint = qBound(36, settings.value(QStringLiteral("splitPoint"), 60).toInt(), 84);
+    m_handSpan = qBound(0, settings.value(QStringLiteral("handSpan"), 1).toInt(), 2);
 }
 
 void Backend::applyPlaybackMix() {
@@ -1405,6 +1408,17 @@ void Backend::setSplitPoint(int midi) {
     if (midi == m_splitPoint)
         return;
     m_splitPoint = midi;
+    persistPlayback();
+    applySong();
+    emit playbackChanged();
+    emit songsChanged();
+}
+
+void Backend::setHandSpan(int span) {
+    span = qBound(0, span, 2);
+    if (span == m_handSpan)
+        return;
+    m_handSpan = span;
     persistPlayback();
     applySong();
     emit playbackChanged();
@@ -2527,6 +2541,11 @@ void Backend::applySong() {
             m_pianoChannel = 0;
         MidiSong trained = trainingSong(m_rawSong);
         assignHands(trained, m_splitPoint);
+        repairHandSpans(trained, handSpanSemitones(m_handSpan));
+        for (MidiNote &note : trained.notes) {
+            if (!note.fingerFromFile)
+                note.finger = 0;
+        }
         applySongFingering(trained);
         m_trainingRaw = trained;
         m_song = arrangeForDifficulty(trained, static_cast<Difficulty>(m_difficulty));
@@ -2541,6 +2560,7 @@ void Backend::applySong() {
             play.channel = note.channel;
             play.velocity = note.velocity > 0 ? note.velocity : 88;
             play.finger = note.finger;
+            play.roll = note.roll;
             m_notes.append(play);
         }
     }

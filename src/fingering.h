@@ -23,5 +23,13 @@ FingerHint noteFingering(int midi, bool rightHand);
 // Uses file fingers when present, otherwise a per-hand greedy fingering.
 void applySongFingering(MidiSong &song);
 
+// Semitone limit for small / medium / large: 12 / 14 / 16.
+int handSpanSemitones(int handSpan);
+
+// After hands are assigned, keep each hand inside maxSpan, counting notes
+// that are still sounding. Notes move to the other hand only when the file
+// did not already name the hands. Otherwise the chord is marked as a roll.
+void repairHandSpans(MidiSong &song, int maxSpan);
+
 QString fingerLabel(const FingerHint &hint);
 QString handPlacementHint(const QVector<FingerHint> &hints);
