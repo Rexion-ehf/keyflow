@@ -132,17 +132,40 @@ Item {
                 font.pixelSize: 13
                 color: theme.colors.muted
             }
-            Item { Layout.fillWidth: true }
-            Label { text: qsTr("Hints"); font.pixelSize: 12; color: theme.colors.muted }
-            Switch {
-                objectName: "playHintsSwitch"
-                checked: backend.drillShowHints
+            Label {
+                text: qsTr("Playback")
+                font.pixelSize: 12
+                color: theme.colors.muted
+            }
+            Slider {
+                id: volumeSlider
+                objectName: "volumeSlider"
+                from: 10
+                to: 100
+                stepSize: 1
+                value: backend.playbackVolume
+                Layout.preferredWidth: 270
+                Layout.preferredHeight: 36
+                implicitHeight: 36
                 focusPolicy: Qt.NoFocus
-                onToggled: {
-                    if (backend.drillShowHints !== checked)
-                        backend.drillShowHints = checked
+                onMoved: backend.playbackVolume = Math.round(value)
+                handle: Rectangle {
+                    x: volumeSlider.leftPadding + volumeSlider.visualPosition * (volumeSlider.availableWidth - width)
+                    y: volumeSlider.topPadding + volumeSlider.availableHeight / 2 - height / 2
+                    width: 28
+                    height: 28
+                    radius: 14
+                    color: volumeSlider.pressed ? theme.accent : theme.colors.cyan
+                    border.color: theme.accent
+                    border.width: 2
                 }
             }
+            Label {
+                text: qsTr("%1%").arg(page.shown(backend.playbackVolume))
+                font.pixelSize: 12
+                Layout.preferredWidth: 40
+            }
+            Item { Layout.fillWidth: true }
             PedalPill {
                 objectName: "softPill"
                 label: qsTr("Soft")
@@ -160,6 +183,16 @@ Item {
                 detail: backend.sustainValue > 0 && backend.sustainValue < 127
                         ? qsTr("%1%").arg(page.shown(Math.round(backend.sustainValue * 100 / 127)))
                         : ""
+            }
+            Label { text: qsTr("Hints"); font.pixelSize: 12; color: theme.colors.muted }
+            Switch {
+                objectName: "playHintsSwitch"
+                checked: backend.drillShowHints
+                focusPolicy: Qt.NoFocus
+                onToggled: {
+                    if (backend.drillShowHints !== checked)
+                        backend.drillShowHints = checked
+                }
             }
         }
 
@@ -270,27 +303,6 @@ Item {
                 Layout.preferredWidth: 80
                 focusPolicy: Qt.NoFocus
                 onMoved: backend.splitPoint = Math.round(value)
-            }
-            Label {
-                text: qsTr("Playback")
-                font.pixelSize: 12
-                color: theme.colors.muted
-            }
-            Slider {
-                id: volumeSlider
-                objectName: "volumeSlider"
-                from: 10
-                to: 100
-                stepSize: 1
-                value: backend.playbackVolume
-                Layout.preferredWidth: 90
-                focusPolicy: Qt.NoFocus
-                onMoved: backend.playbackVolume = Math.round(value)
-            }
-            Label {
-                text: qsTr("%1%").arg(page.shown(backend.playbackVolume))
-                font.pixelSize: 12
-                Layout.preferredWidth: 40
             }
             Label {
                 visible: backend.handPlacement.length > 0

@@ -1907,13 +1907,16 @@ private slots:
         backend.clearMidiOutgoing();
         backend.setDemoMode(true);
         backend.advanceBy(10);
-        bool pianoOnCh1 = false;
+        bool pianoOnBacking = false;
+        bool pianoOnLive = false;
         bool bassOnCh2 = false;
         bool bassProgram = false;
         bool drumNote = false;
         for (const MidiOutEvent &event : backend.midiOutgoing()) {
+            if (event.kind == MidiOutEvent::NoteOn && event.channel == 15 && event.data1 == 60)
+                pianoOnBacking = true;
             if (event.kind == MidiOutEvent::NoteOn && event.channel == 0 && event.data1 == 60)
-                pianoOnCh1 = true;
+                pianoOnLive = true;
             if (event.kind == MidiOutEvent::NoteOn && event.channel == 1 && event.data1 == 36)
                 bassOnCh2 = true;
             if (event.kind == MidiOutEvent::Program && event.channel == 1 && event.data1 == 8)
@@ -1921,7 +1924,8 @@ private slots:
             if (event.kind == MidiOutEvent::NoteOn && event.channel == 9)
                 drumNote = true;
         }
-        QVERIFY(pianoOnCh1);
+        QVERIFY(pianoOnBacking);
+        QVERIFY(!pianoOnLive);
         QVERIFY(bassOnCh2);
         QVERIFY(bassProgram);
         QVERIFY(!drumNote);
@@ -1998,31 +2002,82 @@ private slots:
         backend.clearMidiOutgoing();
         backend.setDemoMode(true);
         int demoVelocity = -1;
+        int demoChannel = -1;
+        int demoCc7 = -1;
+        int demoCc11 = -1;
+        int liveCc7 = -1;
         for (const MidiOutEvent &event : backend.midiOutgoing()) {
-            if (event.kind == MidiOutEvent::NoteOn && event.data1 == 60)
+            if (event.kind == MidiOutEvent::NoteOn && event.data1 == 60) {
                 demoVelocity = event.data2;
+                demoChannel = event.channel;
+            }
+            if (event.kind == MidiOutEvent::Control && event.channel == 1 && event.data1 == 7)
+                demoCc7 = event.data2;
+            if (event.kind == MidiOutEvent::Control && event.channel == 1 && event.data1 == 11)
+                demoCc11 = event.data2;
+            if (event.kind == MidiOutEvent::Control && event.channel == 0 && event.data1 == 7)
+                liveCc7 = event.data2;
         }
         QCOMPARE(demoVelocity, 50);
+        QCOMPARE(demoChannel, 1);
+        QCOMPARE(demoCc7, 64);
+        QCOMPARE(demoCc11, 64);
+        QCOMPARE(liveCc7, 127);
+
+        backend.clearMidiOutgoing();
+        backend.setPlaybackVolume(40);
+        int movedCc7 = -1;
+        for (const MidiOutEvent &event : backend.midiOutgoing()) {
+            if (event.kind == MidiOutEvent::Control && event.channel == 1 && event.data1 == 7)
+                movedCc7 = event.data2;
+        }
+        QCOMPARE(movedCc7, 51);
+
+        backend.clearMidiOutgoing();
+        backend.setToneIndex(8);
+        bool toneOnDemo = false;
+        bool volumeAfterTone = false;
+        for (const MidiOutEvent &event : backend.midiOutgoing()) {
+            if (event.kind == MidiOutEvent::Program && event.channel == 1 && event.data1 == 8)
+                toneOnDemo = true;
+            if (event.kind == MidiOutEvent::Control && event.channel == 1 && event.data1 == 7 && event.data2 == 51)
+                volumeAfterTone = true;
+        }
+        QVERIFY(toneOnDemo);
+        QVERIFY(volumeAfterTone);
+
+        backend.clearMidiOutgoing();
         backend.setPlaying(false);
+        int restoredCc7 = -1;
+        int restoredLive = -1;
+        for (const MidiOutEvent &event : backend.midiOutgoing()) {
+            if (event.kind == MidiOutEvent::Control && event.channel == 1 && event.data1 == 7)
+                restoredCc7 = event.data2;
+            if (event.kind == MidiOutEvent::Control && event.channel == 0 && event.data1 == 7)
+                restoredLive = event.data2;
+        }
+        QCOMPARE(restoredCc7, 127);
+        QCOMPARE(restoredLive, 127);
+        backend.setPlaybackVolume(50);
 
         backend.setDemoMode(false);
         backend.clearMidiOutgoing();
         backend.simulateNoteOn(64);
         int liveVelocity = -1;
-        int liveCc7 = -1;
+        int liveNoteChannel = -1;
         for (const MidiOutEvent &event : backend.midiOutgoing()) {
-            if (event.kind == MidiOutEvent::NoteOn && event.data1 == 64)
+            if (event.kind == MidiOutEvent::NoteOn && event.data1 == 64) {
                 liveVelocity = event.data2;
-            if (event.kind == MidiOutEvent::Control && event.channel == 0 && event.data1 == 7)
-                liveCc7 = event.data2;
+                liveNoteChannel = event.channel;
+            }
         }
         QCOMPARE(liveVelocity, 96);
+        QCOMPARE(liveNoteChannel, 0);
         backend.simulateNoteOff(64);
 
         Backend remembered;
         QCOMPARE(remembered.playbackVolume(), 50);
         remembered.setPlaybackVolume(65);
-        Q_UNUSED(liveCc7);
     }
 
     void leftOnlyDemoLeavesTheRightHandForWaitMode() {

@@ -10,7 +10,7 @@
 
 ![MIDI page with the Casio tone control and band mode](screenshots/midi.png)
 
-Current version: 0.2.0. See [CHANGELOG.md](CHANGELOG.md). `keyflow --version` prints the same number.
+Current version: 0.2.1. See [CHANGELOG.md](CHANGELOG.md). `keyflow --version` prints the same number.
 
 Keyflow is a piano practice app for the Casio CDP-S150 and any class-compliant USB-MIDI keyboard. Notes fall toward the keys. Wait Mode holds the song at the hit line until you play the notes that are due, and grades each one Perfect, Good, Early, Late, Miss, or Wrong Note. Four drills cover note sight-reading, chords, scales, and intervals. The on-screen keyboard and the PC keys do the same job as the Casio when no keyboard is plugged in.
 
@@ -20,7 +20,7 @@ Import Audio transcribes MP3, WAV, FLAC, OGG, M4A, or Opus through `audio2midi` 
 
 The Practice, Train, and MIDI buttons only change the view. The Play button, or Space, starts and pauses the song. Repeat song, next to Play, repeats the current song when it ends, including during a playlist. Loop playlist still repeats the playlist and is a separate button. Set A and Set B mark a section at the current position; the bar under the controls shows that region, and Clear A-B removes it. Play after a song has finished starts it again from the beginning. Demo Listen plays the song for you, including through a connected keyboard. Turning Demo on starts playback if the song is stopped. With Hands set to Both, jam along without Wait Mode or scoring. Left only or Right only (`M`, or `--hands left`) plays that hand and leaves the other hand as guide notes, with Wait Mode, scoring, and difficulty still applied to the hand you play. Keyflow uses separate left/right tracks or channels when the file has them (as piano-midi.de files usually do) and otherwise splits at middle C. The Split slider moves that point when the file has one piano track.
 
-The Playback slider sets how loud demo and band accompaniment are. The default is 65%. Demo notes used to go out at the file's velocity, often with several notes at once, and Both output also sounded the PC synth, so the song sat louder than live Casio playing. Playback volume scales those demo and accompaniment velocities, and in band mode it also sets CC7 on the accompaniment channels. Notes you play yourself keep their own velocity, and MIDI channel 1 stays at CC7 127. `-` and `=` nudge the slider. The value is remembered between runs. `--volume 50` sets it at launch.
+The Playback slider sets how loud demo and band accompaniment are. The default is 65%. The Casio CDP-S150 receives CC7 volume and CC11 expression, and organ tones barely follow note velocity, so the slider sends both controllers on the backing channels and also scales demo velocity. Demo notes leave MIDI channel 1, which stays at full volume for PC keys and the test chord. The Casio's own keyboard tone is a separate local part and is not turned down. Moving the slider during playback updates the Casio immediately. Stopping or quitting restores full volume. `-` and `=` nudge the slider. The value is remembered between runs. `--volume 50` sets it at launch.
 
 The Output control plays through the PC speakers, the MIDI keyboard, both, or Auto, which follows whether a keyboard is plugged in. Press `O` to cycle.
 
